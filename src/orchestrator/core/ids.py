@@ -1,60 +1,80 @@
-"""Correlation and run identifier generation.
+"""Correlation and run identifier generation with contextvar plumbing.
 
-Provides deterministic, URL-safe IDs for request, research run, and proposal
-context. All IDs use stdlib ``uuid4`` and are stable across processes.
+Phase 1 exposes ``request_id`` and ``research_run_id`` via ``contextvars`` so
+log emitters and adapter code can pick them up without threading the IDs
+through every function signature. ``proposal_id`` becomes relevant in Phase 4
+but the helpers are defined now for forward compatibility.
 """
 from __future__ import annotations
 
+import contextvars
 import uuid
-from typing import Final
 
-REQUEST_ID_PREFIX: Final[str] = "req_"
-RESEARCH_RUN_ID_PREFIX: Final[str] = "run_"
-PROPOSAL_ID_PREFIX: Final[str] = "prop_"
-CORRELATION_ID_PREFIX: Final[str] = "cor_"
+REQUEST_ID_PREFIX = "req_"
+RESEARCH_RUN_ID_PREFIX = "run_"
+PROPOSAL_ID_PREFIX = "prop_"
 
-_HEX_CHARS: Final[frozenset[str]] = frozenset("0123456789abcdef")
-
-
-def _short_hex(length: int = 12) -> str:
-    """Return a lowercase hex token of the given length."""
-    if length <= 0:
-        raise ValueError("length must be positive")
-    return uuid.uuid4().hex[:length]
+_request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "orchestrator_request_id", default=None
+)
+_research_run_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "orchestrator_research_run_id", default=None
+)
+_proposal_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "orchestrator_proposal_id", default=None
+)
 
 
 def new_request_id() -> str:
-    """Generate a request correlation ID."""
-    return f"{REQUEST_ID_PREFIX}{_short_hex(16)}"
+    """Generate a fresh request correlation ID."""
+
+    return f"{REQUEST_ID_PREFIX}{uuid.uuid4().hex}"
 
 
 def new_research_run_id() -> str:
-    """Generate a research run ID tied to one user query."""
-    return f"{RESEARCH_RUN_ID_PREFIX}{_short_hex(16)}"
+    """Generate a fresh research run ID (used from Phase 3 onward)."""
+
+    return f"{RESEARCH_RUN_ID_PREFIX}{uuid.uuid4().hex}"
 
 
 def new_proposal_id() -> str:
-    """Generate a proposal ID for a pending mutation request."""
-    return f"{PROPOSAL_ID_PREFIX}{_short_hex(16)}"
+    """Generate a fresh proposal ID (used from Phase 4 onward)."""
+
+    return f"{PROPOSAL_ID_PREFIX}{uuid.uuid4().hex}"
 
 
-def new_correlation_id() -> str:
-    """Generate a generic correlation ID for cross-service tracing."""
-    return f"{CORRELATION_ID_PREFIX}{_short_hex(16)}"
+def set_request_context(request_id: str, *, research_run_id: str | None = None) -> contextvars.Token:
+    """Bind ``request_id`` (and optional run id) to the current context."""
+
+    token_req = _request_id_var.set(request_id)
+    token_run = _research_run_id_var.set(research_run_id)
+    return (token_req, token_run)
 
 
-def is_valid_id(value: object, prefix: str | None = None) -> bool:
-    """Return True when ``value`` matches the ID shape produced here.
+def clear_request_context(token: contextvars.Token | tuple[contextvars.Token, contextvars.Token]) -> None:
+    """Restore prior contextvar bindings."""
 
-    Optionally restrict to IDs that start with ``prefix`` (e.g. ``"req_"``).
-    """
-    if not isinstance(value, str) or not value:
-        return False
-    if prefix is not None and not value.startswith(prefix):
-        return False
-    body = value[len(prefix):] if prefix is not None else value
-    if "_" in body or not body:
-        return False
-    if not all(ch in _HEX_CHARS for ch in body.lower()):
-        return False
-    return len(body) >= 8
+    if isinstance(token, tuple):
+        token_req, token_run = token
+        _research_run_id_var.reset(token_run)
+        _request_id_var.reset(token_req)
+        return
+    _request_id_var.reset(token)
+
+
+def current_request_id() -> str | None:
+    """Return the active request ID, if any."""
+
+    return _request_id_var.get()
+
+
+def current_research_run_id() -> str | None:
+    """Return the active research run ID, if any."""
+
+    return _research_run_id_var.get()
+
+
+def current_proposal_id() -> str | None:
+    """Return the active proposal ID, if any."""
+
+    return _proposal_id_var.get()

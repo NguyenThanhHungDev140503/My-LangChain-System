@@ -8,14 +8,18 @@ from pydantic import ValidationError
 from orchestrator.config import Settings, load_settings
 
 
-def test_defaults_are_safe() -> None:
+def test_defaults_match_research_contract() -> None:
     settings = Settings()
 
     assert settings.enable_model_probe is False
-    assert settings.environment == "development"
+    assert settings.app_env == "local"
     assert settings.max_concurrent_requests == 2
-    assert settings.request_timeout_seconds == 30.0
-    assert settings.nine_router_default_model == "gpt-4o-mini"
+    assert settings.request_timeout_seconds == 30
+    assert settings.model_timeout_seconds == 20
+    assert settings.max_input_chars == 4000
+    assert settings.max_output_tokens == 512
+    assert str(settings.nine_router_base_url) == "http://9router:8000/v1"
+    assert settings.langsmith_tracing is False
 
 
 def test_enable_model_probe_accepts_true() -> None:
@@ -28,9 +32,19 @@ def test_enable_model_probe_rejects_non_boolean() -> None:
         Settings(enable_model_probe="maybe")  # type: ignore[arg-type]
 
 
-def test_blank_credential_is_rejected() -> None:
+def test_blank_nine_router_credential_is_rejected() -> None:
     with pytest.raises(ValidationError):
         Settings(nine_router_api_key="   ")
+
+
+def test_blank_langsmith_credential_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        Settings(langsmith_api_key="")
+
+
+def test_url_with_credentials_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        Settings(nine_router_base_url="http://user:token@9router:8000/v1")  # type: ignore[arg-type]
 
 
 def test_concurrency_bounds_enforced() -> None:
@@ -40,21 +54,47 @@ def test_concurrency_bounds_enforced() -> None:
         Settings(max_concurrent_requests=64)
 
 
-def test_environment_is_constrained() -> None:
+def test_timeouts_must_be_positive() -> None:
     with pytest.raises(ValidationError):
-        Settings(environment="qa")  # type: ignore[arg-type]
+        Settings(request_timeout_seconds=0)
+    with pytest.raises(ValidationError):
+        Settings(model_timeout_seconds=-5)
 
 
-def test_is_development_helper() -> None:
-    assert Settings(environment="development").is_development is True
-    assert Settings(environment="production").is_development is False
+def test_input_and_output_bounds_enforced() -> None:
+    with pytest.raises(ValidationError):
+        Settings(max_input_chars=0)
+    with pytest.raises(ValidationError):
+        Settings(max_output_tokens=0)
 
 
-def test_env_prefix_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ORCHESTRATOR_ENABLE_MODEL_PROBE", "true")
-    monkeypatch.setenv("ORCHESTRATOR_MAX_CONCURRENT_REQUESTS", "4")
+def test_environment_constrained() -> None:
+    with pytest.raises(ValidationError):
+        Settings(app_env="qa")  # type: ignore[arg-type]
+
+
+def test_is_local_helper() -> None:
+    assert Settings(app_env="local").is_local is True
+    assert Settings(app_env="development").is_local is True
+    assert Settings(app_env="production").is_local is False
+
+
+def test_env_loading_from_uppercase(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ENABLE_MODEL_PROBE", "true")
+    monkeypatch.setenv("MAX_CONCURRENT_REQUESTS", "4")
+    monkeypatch.setenv("NINE_ROUTER_MODEL", "qwen-test")
 
     settings = load_settings()
 
     assert settings.enable_model_probe is True
     assert settings.max_concurrent_requests == 4
+    assert settings.nine_router_model == "qwen-test"
+
+
+def test_secret_values_are_not_leaked_in_str() -> None:
+    settings = Settings(nine_router_api_key="unit-secret", langsmith_api_key="ls-secret")
+
+    rendered = str(settings.model_dump())
+
+    assert "unit-secret" not in rendered
+    assert "ls-secret" not in rendered

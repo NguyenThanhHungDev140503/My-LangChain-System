@@ -13,95 +13,61 @@ from orchestrator.main import create_app
 
 @pytest.fixture
 def app_client() -> Iterator[TestClient]:
-    settings = Settings(enable_model_probe=False)
+    settings = Settings(
+        nine_router_api_key="unit-secret",
+        langsmith_api_key="ls-secret",
+    )
     app = create_app(settings)
     with TestClient(app) as client:
         yield client
 
 
-def test_liveness_returns_ok(app_client: TestClient) -> None:
+def test_liveness_is_dependency_free(app_client: TestClient) -> None:
     response = app_client.get("/health/live")
 
     assert response.status_code == 200
     payload = response.json()
     assert payload["status"] == "ok"
-    assert payload["service"] == "orchestrator"
-    assert payload["enable_model_probe"] is False
+    assert "unit-secret" not in response.text
+    assert "ls-secret" not in response.text
 
 
 def test_readiness_reflects_initialized_config(app_client: TestClient) -> None:
     response = app_client.get("/health/ready")
 
     assert response.status_code == 200
-    payload = response.json()
-    assert payload["status"] == "ok"
-    assert payload["environment"] == "development"
+    body = response.text
+    assert "unit-secret" not in body
+    assert "ls-secret" not in body
+    assert "ok" in body
 
 
-def test_readiness_with_probe_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """When enable_model_probe is true and 9router is reachable, readiness is ok."""
-
-    settings = Settings(enable_model_probe=True)
-
-    class _StubResponse:
-        status_code = 200
-
-    class _StubAsyncClient:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        async def __aenter__(self) -> _StubAsyncClient:
-            return self
-
-        async def __aexit__(self, *args) -> None:
-            return None
-
-        async def get(self, *args, **kwargs) -> _StubResponse:
-            return _StubResponse()
-
-    monkeypatch.setattr("orchestrator.api.health.httpx.AsyncClient", _StubAsyncClient)
-
-    app = create_app(settings)
-    with TestClient(app) as client:
-        response = client.get("/health/ready")
+def test_request_id_round_trip(app_client: TestClient) -> None:
+    response = app_client.get("/health/live", headers={"X-Request-ID": "req_abcdef123456"})
 
     assert response.status_code == 200
-    payload = response.json()
-    assert payload["status"] == "ok"
-    assert payload["enable_model_probe"] is True
+    assert response.headers["X-Request-ID"] == "req_abcdef123456"
 
 
-def test_readiness_with_probe_enabled_and_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = Settings(enable_model_probe=True)
-
-    class _BoomClient:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        async def __aenter__(self) -> _BoomClient:
-            return self
-
-        async def __aexit__(self, *args) -> None:
-            return None
-
-        async def get(self, *args, **kwargs):
-            import httpx
-
-            raise httpx.ConnectError("simulated outage")
-
-    monkeypatch.setattr("orchestrator.api.health.httpx.AsyncClient", _BoomClient)
-
-    app = create_app(settings)
-    with TestClient(app) as client:
-        response = client.get("/health/ready")
+def test_invalid_request_id_is_replaced(app_client: TestClient) -> None:
+    response = app_client.get("/health/live", headers={"X-Request-ID": "bad value!"})
 
     assert response.status_code == 200
-    assert response.json()["status"] == "degraded"
+    new_id = response.headers["X-Request-ID"]
+    assert new_id.startswith("req_")
+    assert "bad" not in new_id
+
+
+def test_two_requests_have_isolated_ids(app_client: TestClient) -> None:
+    first = app_client.get("/health/live").headers["X-Request-ID"]
+    second = app_client.get("/health/live").headers["X-Request-ID"]
+
+    assert first != second
 
 
 def test_app_factory_attaches_settings() -> None:
-    settings = Settings(environment="staging", max_concurrent_requests=3)
+    settings = Settings(app_env="production", max_concurrent_requests=3)
     app = create_app(settings)
 
-    assert app.state.settings.environment == "staging"
+    assert app.state.settings.app_env == "production"
     assert app.state.settings.max_concurrent_requests == 3

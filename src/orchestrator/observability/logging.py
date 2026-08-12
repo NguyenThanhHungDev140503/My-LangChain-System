@@ -14,6 +14,12 @@ import sys
 from datetime import datetime, timezone
 from typing import Any, Final, Mapping
 
+from orchestrator.config import Settings
+from orchestrator.core.ids import (
+    current_proposal_id,
+    current_request_id,
+    current_research_run_id,
+)
 from orchestrator.core.redaction import redact
 
 VALID_EVENTS: Final[frozenset[str]] = frozenset(
@@ -28,6 +34,13 @@ VALID_EVENTS: Final[frozenset[str]] = frozenset(
     }
 )
 
+_LEVELS = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARNING": logging.WARNING,
+    "ERROR": logging.ERROR,
+}
+
 
 class _JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:  # noqa: D401 - stdlib hook
@@ -37,9 +50,9 @@ class _JsonFormatter(logging.Formatter):
             "event": getattr(record, "event", None),
             "status": getattr(record, "status", None),
             "latency_ms": getattr(record, "latency_ms", None),
-            "request_id": getattr(record, "request_id", None),
-            "research_run_id": getattr(record, "research_run_id", None),
-            "proposal_id": getattr(record, "proposal_id", None),
+            "request_id": current_request_id() or getattr(record, "request_id", None),
+            "research_run_id": current_research_run_id() or getattr(record, "research_run_id", None),
+            "proposal_id": current_proposal_id() or getattr(record, "proposal_id", None),
             "detail": getattr(record, "detail", None),
             "message": record.getMessage(),
         }
@@ -62,9 +75,10 @@ def _build_logger(name: str = "orchestrator") -> logging.Logger:
 _LOGGER: logging.Logger = _build_logger()
 
 
-def configure(level: int = logging.INFO, *, stream: Any = None) -> None:
-    """Reconfigure the global logger (used by tests to swap the stream)."""
-    global _LOGGER
+def configure_logging(settings: Settings, *, stream: Any | None = None) -> None:
+    """Configure the JSON logger from typed settings (and optional test stream)."""
+
+    level = _LEVELS.get(settings.log_level.upper(), logging.INFO)
     for handler in list(_LOGGER.handlers):
         _LOGGER.removeHandler(handler)
     _LOGGER.setLevel(level)
@@ -85,21 +99,8 @@ def log_event(
     latency_ms: float | int | None = None,
     level: int = logging.INFO,
 ) -> None:
-    """Emit one structured event.
+    """Emit one structured event."""
 
-    Args:
-        event: One of ``request``, ``model``, ``tool``, ``proposal``,
-            ``error``, ``startup``, ``shutdown``. Unknown values are coerced
-            to ``error`` so observability never silently drops a record.
-        status: Free-form status string (``ok``, ``degraded``, ``fail``...).
-        detail: Mapping of event-specific fields. Values pass through
-            :func:`redact` before serialization.
-        request_id: Request correlation ID, when known.
-        research_run_id: Research run ID, when applicable.
-        proposal_id: Proposal ID, when applicable.
-        latency_ms: Operation latency in milliseconds.
-        level: Stdlib log level (defaults to INFO).
-    """
     safe_event = event if event in VALID_EVENTS else "error"
     extra = {
         "event": safe_event,
@@ -115,4 +116,5 @@ def log_event(
 
 def get_logger() -> logging.Logger:
     """Return the module's underlying logger (useful for tests)."""
+
     return _LOGGER

@@ -4,6 +4,7 @@ Covers ``log_event`` for every supported event category, including the
 ``tool`` and ``proposal`` events required by the phase plan, plus the
 redaction contract and correlation-ID propagation.
 """
+
 from __future__ import annotations
 
 import io
@@ -11,19 +12,21 @@ import json
 import logging
 import unittest
 
+from orchestrator.config import Settings
 from orchestrator.core.redaction import REDACTED
 from orchestrator.observability import logging as obs_logging
 
 
 def _capture_log(call) -> list[dict]:
     """Run ``call`` and return the JSON records emitted on the logger."""
+
     stream = io.StringIO()
-    obs_logging.configure(level=logging.INFO, stream=stream)
+    settings = Settings(log_level="INFO")
+    obs_logging.configure_logging(settings, stream=stream)
     try:
         call()
     finally:
-        # Restore default stdout sink for subsequent tests.
-        obs_logging.configure(level=logging.INFO)
+        obs_logging.configure_logging(settings)
     records: list[dict] = []
     for line in stream.getvalue().splitlines():
         line = line.strip()
@@ -95,7 +98,7 @@ class LogEventShapeTests(unittest.TestCase):
                 detail={"model": "gpt-4o", "tokens": 100},
             )
         )
-        self.assertEqual(rec := records[0], rec)  # noqa: PLW0127 - binding trick
+        rec = records[0]
         self.assertEqual(rec["event"], "model")
         self.assertEqual(rec["detail"]["model"], "gpt-4o")
 
@@ -112,12 +115,7 @@ class LogEventShapeTests(unittest.TestCase):
         self.assertEqual(records[0]["status"], "fail")
 
     def test_unknown_event_falls_back_to_error(self) -> None:
-        records = _capture_log(
-            lambda: obs_logging.log_event(
-                "mystery",
-                status="ok",
-            )
-        )
+        records = _capture_log(lambda: obs_logging.log_event("mystery", status="ok"))
         self.assertEqual(records[0]["event"], "error")
 
 
@@ -127,7 +125,11 @@ class LogEventRedactionTests(unittest.TestCase):
             lambda: obs_logging.log_event(
                 "tool",
                 status="ok",
-                detail={"name": "x", "token": "leak-me", "headers": {"Authorization": "Bearer abc"}},
+                detail={
+                    "name": "x",
+                    "token": "leak-me",
+                    "headers": {"Authorization": "Bearer abc"},
+                },
             )
         )
         detail = records[0]["detail"]
