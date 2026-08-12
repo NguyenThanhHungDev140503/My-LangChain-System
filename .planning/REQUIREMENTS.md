@@ -9,8 +9,8 @@
 
 - [x] **FOUND-01**: Operator can start one Docker Compose service with typed environment configuration, health checks, bounded resource limits, and internal-only dependency URLs. *Completed Phase 1 Plan 3 (`01-03-SUMMARY.md`); bounded input/concurrency primitives + always-registered `/internal/model-probe`.*
 - [x] **FOUND-02**: Service sends all model calls through configured 9router OpenAI-compatible endpoint and never exposes its credential to browser or MCP client. *Completed Phase 1 Plan 3 (`01-03-SUMMARY.md`); single ChatOpenAI adapter via `orchestrator.llm.build_adapter` with `max_retries=0` and no alternate endpoints.*
-- [ ] **FOUND-03**: Service assigns a correlation ID to every request and writes redacted structured JSON logs for request, model, tool, proposal, and error events.
-- [ ] **FOUND-04**: Service emits redacted LangSmith traces correlated to request and research run IDs.
+- [x] **FOUND-03**: Service assigns a correlation ID to every request and writes redacted structured JSON logs for request, model, tool, proposal, and error events. *Completed Phase 1 Plan 4 (`01-04-SUMMARY.md`); `TracingManager` redaction + `log_event` redaction cover every event category with the same sensitive-key set.*
+- [x] **FOUND-04**: Service emits redacted LangSmith traces correlated to request and research run IDs. *Completed Phase 1 Plan 4 (`01-04-SUMMARY.md`); `TracingManager.from_settings` wires LangSmith in lifespan, model-probe returns `trace_id` only when enabled, disabled mode is a strict no-op.*
 
 ### Authentication
 
@@ -82,8 +82,8 @@
 |-------------|-------|--------|
 | FOUND-01 | Phase 1 | Complete |
 | FOUND-02 | Phase 1 | Complete |
-| FOUND-03 | Phase 1 | Pending |
-| FOUND-04 | Phase 1 | Pending |
+| FOUND-03 | Phase 1 | Complete |
+| FOUND-04 | Phase 1 | Complete |
 | AUTH-01 | Phase 2 | Pending |
 | AUTH-02 | Phase 2 | Pending |
 | AUTH-03 | Phase 2 | Pending |
@@ -112,6 +112,7 @@
 - v1 requirements: 28 total
 - Mapped to phases: 28
 - Unmapped: 0
+- Complete: 4 (FOUND-01..FOUND-04)
 
 ---
 *Requirements defined: 2026-08-12*
