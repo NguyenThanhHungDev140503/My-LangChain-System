@@ -11,8 +11,8 @@ See: `.planning/PROJECT.md` (updated 2026-08-12)
 
 - Milestone: v1
 - Phase: 1 of 6
-- Status: Ready to plan
-- Last completed: Project initialization
+- Status: Phase 1 complete; verification pending
+- Last completed: Phase 1 - Safe Service Foundation (5 plans executed)
 
 ## Decisions
 
@@ -23,7 +23,8 @@ See: `.planning/PROJECT.md` (updated 2026-08-12)
 - Dashboard uses JWT-backed secure cookies; one admin bootstraps from environment only when DB empty.
 - Quick Tunnel is development-only and dashboard must not rely on SSE.
 - CodeBadger is optional/read-only and disabled by default in v1.
+- Phase 1 ships typed Settings, request middleware with X-Request-ID correlation, fail-closed redaction, structured JSON logging, 9router-only ChatOpenAI adapter, bounded limits, sanitized LangSmith tracing, and Compose with loopback-only app port and external `orchestrator_dependencies` network.
 
 ## Next Action
 
-Run `$gsd-discuss-phase 1` or `$gsd-plan-phase 1`.
+Run `/gsd:verify-work 1` to confirm phase completion against roadmap success criteria.
