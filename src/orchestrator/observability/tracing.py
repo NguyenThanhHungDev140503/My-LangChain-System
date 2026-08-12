@@ -175,8 +175,10 @@ def sanitize_trace_metadata(
     Operations applied in order:
 
     1. Drop any key whose lowercased name is sensitive
-       (:func:`orchestrator.core.redaction.is_sensitive_key`) or not on
-       the allowlist (``allowed_keys`` or :data:`_TRACE_METADATA_ALLOWLIST`).
+       (:func:`orchestrator.core.redaction.is_sensitive_key`) or
+       matches a protected marker (e.g. ``NINE_ROUTER_API_KEY``,
+       ``LANGSMITH_API_KEY``, ``Authorization``) or is not on the
+       allowlist (``allowed_keys`` or :data:`_TRACE_METADATA_ALLOWLIST`).
     2. Walk the value and apply :func:`orchestrator.core.redaction.redact`,
        which already handles credential-shaped strings.
     3. Run :func:`_scrub_value` so protected markers like
@@ -197,6 +199,8 @@ def sanitize_trace_metadata(
         if not isinstance(key, str):
             continue
         if is_sensitive_key(key):
+            continue
+        if any(marker.lower() == key.lower() for marker in _PROTECTED_MARKERS):
             continue
         if key.lower() not in allow:
             continue
@@ -269,13 +273,36 @@ def safe_trace_id(run: Any) -> str | None:
 
 
 def _sanitize_payload(value: Any) -> Any:
-    """Redact, scrub, and truncate a free-form payload (inputs/outputs)."""
+    """Redact, scrub, drop sensitive keys, and truncate a payload."""
 
     if value is None:
         return None
     redacted = redact(value)
     scrubbed = _scrub_value(redacted)
-    return _truncate(scrubbed)
+    cleaned = _drop_sensitive_keys(scrubbed)
+    return _truncate(cleaned)
+
+
+def _drop_sensitive_keys(value: Any) -> Any:
+    """Remove dict keys whose name is on the protected marker list.
+
+    Sensitive key names (``NINE_ROUTER_API_KEY``, ``LANGSMITH_API_KEY``,
+    ``Authorization``, ``Cookie`` etc.) leak the existence of a secret
+    even when the value is already ``[REDACTED]``. Drop them entirely
+    from a payload so the trace never even hints at a credential.
+    """
+
+    if isinstance(value, Mapping):
+        out: dict[Any, Any] = {}
+        for key, inner in value.items():
+            if isinstance(key, str) and is_sensitive_key(key):
+                continue
+            out[key] = _drop_sensitive_keys(inner)
+        return out
+    if isinstance(value, (list, tuple)):
+        scrubbed = [_drop_sensitive_keys(item) for item in value]
+        return type(value)(scrubbed) if isinstance(value, tuple) else scrubbed
+    return value
 
 
 class TracingManager:
@@ -422,15 +449,17 @@ class TracingManager:
     ) -> None:
         """Close ``run`` and flush to LangSmith if enabled.
 
-        ``outcome`` is one of ``"ok"``, ``"error"``, ``"cancelled"`` — the
-        caller decides which; the manager only stores it on the trace.
-        Any exception raised during ``end()`` / ``post()`` is swallowed
-        because tracing must never break the request path.
+        ``outcome`` is one of ``"ok"``, ``"error"``, ``"cancelled"``,
+        ``"skipped"`` — the caller decides which; the manager only
+        stores it on the trace. Any exception raised during ``end()`` /
+        ``post()`` is swallowed because tracing must never break the
+        request path.
         """
 
         if run is None or run.run is None:
             return
-        status = outcome if outcome in {"ok", "error", "cancelled"} else "ok"
+        allowed = {"ok", "error", "cancelled", "skipped"}
+        status = outcome if outcome in allowed else "ok"
         safe_outputs = _sanitize_payload(dict(outputs or {}))
         safe_error = None
         if error is not None:

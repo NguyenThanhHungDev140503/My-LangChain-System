@@ -189,7 +189,12 @@ class TracingManagerCapturedPayloadTests(unittest.TestCase):
         serialized = repr(captured)
         for token in _FORBIDDEN_TOKENS:
             self.assertNotIn(token, serialized)
-        self.assertIn(REDACTED, serialized)
+        # Credential keys are dropped entirely so the payload neither
+        # carries the value nor advertises the existence of the secret.
+        self.assertNotIn("authorization", serialized.lower())
+        self.assertNotIn("api_key", serialized.lower())
+        self.assertNotIn("nine_router_api_key", serialized.lower())
+        self.assertNotIn("langsmith_api_key", serialized.lower())
 
 
 if __name__ == "__main__":

@@ -36,7 +36,20 @@ _SENSITIVE_KEYS: frozenset[str] = frozenset(
         "credentials",
         "private",
         "private_key",
+        # Compound credential names — must be masked even when the
+        # provider's bare token (e.g. ``api_key``) is not the suffix.
+        "nine_router_api_key",
+        "langsmith_api_key",
+        "openai_api_key",
     }
+)
+
+# Substrings that always mean a credential, regardless of surrounding
+# casing. Used to scrub values when the key was overlooked.
+_SENSITIVE_SUBSTRINGS: tuple[str, ...] = (
+    "nine_router_api_key",
+    "langsmith_api_key",
+    "openai_api_key",
 )
 
 _BEARER_PREFIX: str = "bearer "
@@ -46,6 +59,8 @@ def _scrub_string(value: str) -> str:
     """Mask credential-looking substrings inside an arbitrary string."""
     lowered = value.lower()
     if "sk-" in lowered and len(value) >= 20:
+        return REDACTED
+    if any(sub in lowered for sub in _SENSITIVE_SUBSTRINGS):
         return REDACTED
     if value.lower().startswith(_BEARER_PREFIX) and len(value) > len(_BEARER_PREFIX) + 8:
         return f"{_BEARER_PREFIX}{REDACTED}"
