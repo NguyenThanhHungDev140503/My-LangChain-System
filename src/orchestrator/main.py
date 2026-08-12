@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
-from orchestrator.api.health import ready as ready_endpoint
 from orchestrator.api.health import router as health_router
 from orchestrator.api.model_probe import router as model_probe_router
 from orchestrator.config import Settings, load_settings
@@ -69,6 +68,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         lifespan=lambda _a: _lifespan(app, resolved),
     )
+    # Surface typed Settings on app.state from the moment the app is
+    # constructed. The lifespan re-asserts it after adapter initialization
+    # so non-test callers see the same value regardless of which path runs
+    # first; test callers that never enter the lifespan (e.g. ``app_factory``
+    # introspection) still observe a valid ``Settings`` instance.
+    app.state.settings = resolved
 
     @app.middleware("http")
     async def _request_id_middleware(request: Request, call_next):
@@ -102,13 +107,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(model_probe_router)
-
-    @app.get("/health/ready", include_in_schema=False)
-    async def _ready_alias(request: Request):
-        return ready_endpoint(
-            request.app.state.settings,  # type: ignore[attr-defined]
-            ready=bool(getattr(request.app.state, "ready", False)),
-        )
 
     return app
 

@@ -11,13 +11,31 @@ The orchestrator exposes two probes:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 
 from orchestrator.config import Settings
 
 router = APIRouter(tags=["health"])
+
+
+def _settings_dep(request: Request) -> Settings:
+    """Resolve :class:`Settings` from the application's state.
+
+    A bare ``settings: Settings`` parameter on a route would be interpreted
+    by FastAPI as a request body, so GET requests would be rejected with a
+    422. Resolving through ``Depends`` keeps the routes callable over HTTP
+    while still surfacing a clean ``Settings`` instance to handlers.
+    """
+
+    settings = getattr(request.app.state, "settings", None)
+    if settings is None:  # pragma: no cover - defensive guard for misconfigured startup
+        raise RuntimeError("Settings not initialised on application state")
+    return settings
+
+
+SettingsDep = Annotated[Settings, Depends(_settings_dep)]
 
 
 def _safe_payload(settings: Settings, *, ready: bool) -> dict[str, Any]:
@@ -32,14 +50,15 @@ def _safe_payload(settings: Settings, *, ready: bool) -> dict[str, Any]:
 
 
 @router.get("/health/live")
-async def live(settings: Settings) -> dict[str, Any]:
+async def live(settings: SettingsDep, request: Request) -> dict[str, Any]:
     """Process liveness — always 200, no dependencies."""
 
     return _safe_payload(settings, ready=True)
 
 
 @router.get("/health/ready")
-async def ready(settings: Settings, ready: bool = False) -> dict[str, Any]:
+async def ready(settings: SettingsDep, request: Request) -> dict[str, Any]:
     """Readiness — 200 only after valid configuration initialization."""
 
-    return _safe_payload(settings, ready=ready)
+    is_ready = bool(getattr(request.app.state, "ready", False))
+    return _safe_payload(settings, ready=is_ready)
