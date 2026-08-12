@@ -23,6 +23,7 @@ from orchestrator.core.ids import (
 )
 from orchestrator.llm.adapter import build_adapter
 from orchestrator.observability.logging import configure_logging, log_event
+from orchestrator.observability.tracing import TracingManager
 
 _REQUEST_ID_VALID_CHARS = set(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-"
@@ -48,12 +49,14 @@ async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
     )
     app.state.settings = settings
     app.state.adapter = build_adapter(settings)
+    app.state.tracing = TracingManager.from_settings(settings)
     app.state.ready = True
     try:
         yield
     finally:
         app.state.ready = False
         app.state.adapter = None
+        app.state.tracing = None
         log_event("shutdown", status="ok", detail={"env": settings.app_env})
 
 
