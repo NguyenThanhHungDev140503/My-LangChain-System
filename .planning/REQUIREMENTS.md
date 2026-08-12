@@ -7,8 +7,8 @@
 
 ### Foundation
 
-- [ ] **FOUND-01**: Operator can start one Docker Compose service with typed environment configuration, health checks, bounded resource limits, and internal-only dependency URLs.
-- [ ] **FOUND-02**: Service sends all model calls through configured 9router OpenAI-compatible endpoint and never exposes its credential to browser or MCP client.
+- [x] **FOUND-01**: Operator can start one Docker Compose service with typed environment configuration, health checks, bounded resource limits, and internal-only dependency URLs. *Completed Phase 1 Plan 3 (`01-03-SUMMARY.md`); bounded input/concurrency primitives + always-registered `/internal/model-probe`.*
+- [x] **FOUND-02**: Service sends all model calls through configured 9router OpenAI-compatible endpoint and never exposes its credential to browser or MCP client. *Completed Phase 1 Plan 3 (`01-03-SUMMARY.md`); single ChatOpenAI adapter via `orchestrator.llm.build_adapter` with `max_retries=0` and no alternate endpoints.*
 - [ ] **FOUND-03**: Service assigns a correlation ID to every request and writes redacted structured JSON logs for request, model, tool, proposal, and error events.
 - [ ] **FOUND-04**: Service emits redacted LangSmith traces correlated to request and research run IDs.
 
@@ -80,8 +80,8 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| FOUND-01 | Phase 1 | Pending |
-| FOUND-02 | Phase 1 | Pending |
+| FOUND-01 | Phase 1 | Complete |
+| FOUND-02 | Phase 1 | Complete |
 | FOUND-03 | Phase 1 | Pending |
 | FOUND-04 | Phase 1 | Pending |
 | AUTH-01 | Phase 2 | Pending |
