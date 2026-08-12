@@ -1,0 +1,130 @@
+# Safe-service-foundation deployment envelope.
+#
+# This compose file runs ONLY the orchestrator container. Dependency services
+# (9router, LightRAG, Cognee, CodeBadger, Postgres, Redis) live on the
+# pre-existing `orchestrator_dependencies` external Docker network managed by
+# VPS ops; this file must NEVER define them, port-forward them, or depend on
+# them via `depends_on`. The external network is the single integration point.
+#
+# Hardening invariants enforced here:
+#   * Loopback-only published port (127.0.0.1:8000) — never reachable from LAN.
+#   * read_only root filesystem with /tmp tmpfs for runtime scratch space.
+#   * All Linux capabilities dropped + no-new-privileges.
+#   * Non-root UID 10001 matching the Dockerfile user.
+#   * Single uvicorn worker, finite CPU + memory caps.
+#   * /health/live healthcheck with bounded retries.
+#   * Explicit environment mapping for every Settings field; no env_file
+#     inheritance that could silently override hardening.
+
+services:
+  orchestrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: langchain-research-orchestrator:0.1.0
+    container_name: orchestrator
+    restart: unless-stopped
+    init: true
+
+    # Single external network; orchestrator joins the pre-existing network
+    # owned by VPS ops. Never define `networks:` blocks or default-network
+    # overrides — the external declaration is the only contract.
+    networks:
+      - orchestrator_dependencies
+
+    # Loopback-only port: only the VPS host itself can reach the dashboard.
+    # Cloudflare Quick Tunnel reaches the dashboard by binding to the host's
+    # loopback interface, so this is the only ingress path. ${APP_PORT:-8000}
+    # lets operators move the host port without editing compose.
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+
+    # Bounded resources. Defaults fit the 512MB VPS spare budget; raise via
+    # .env if load testing proves safe. `cpus` must be a finite float;
+    # `mem_limit` must be a finite byte expression (k/m/g suffix).
+    cpus: ${ORCHESTRATOR_CPUS:-1.0}
+    mem_limit: ${ORCHESTRATOR_MEM_LIMIT:-512m}
+    pids_limit: 256
+
+    # Single non-root UID/GID matching Dockerfile.
+    user: "10001:10001"
+
+    # Drop every Linux capability, then disable privilege escalation.
+    # `no-new-privileges` is the second line of defence against a process
+    # in the container trying to setuid.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+    # Read-only root filesystem. /tmp is the only writable scratch surface
+    # (uvicorn may write a pidfile, structlog may buffer, etc.).
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+
+    # Explicit env mapping mirrors `Settings` exactly. Nothing inherits
+    # from the host environment — that would let a developer machine leak
+    # 9router credentials into the container.
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      APP_HOST: 0.0.0.0
+      APP_PORT: "8000"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+      NINE_ROUTER_BASE_URL: ${NINE_ROUTER_BASE_URL:-http://9router:8000/v1}
+      NINE_ROUTER_API_KEY: ${NINE_ROUTER_API_KEY}
+      NINE_ROUTER_MODEL: ${NINE_ROUTER_MODEL:-orchestrator-test}
+
+      REQUEST_TIMEOUT_SECONDS: "30"
+      MODEL_TIMEOUT_SECONDS: "20"
+      MAX_CONCURRENT_REQUESTS: "2"
+      MAX_INPUT_CHARS: "4000"
+      MAX_OUTPUT_TOKENS: "512"
+
+      ENABLE_MODEL_PROBE: ${ENABLE_MODEL_PROBE:-false}
+
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
+      LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
+      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY}
+      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-langchain-research-orchestrator}
+
+      # Resource vars (read by the deploy process, surfaced here for visibility).
+      ORCHESTRATOR_CPUS: ${ORCHESTRATOR_CPUS:-1.0}
+      ORCHESTRATOR_MEM_LIMIT: ${ORCHESTRATOR_MEM_LIMIT:-512m}
+
+    # Liveness only — readiness would couple container health to 9router
+    # availability, which is exactly the kind of cross-service coupling we
+    # are trying to avoid.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "python -c \"import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/health/live',timeout=3); sys.exit(0 if r.status==200 else 1)\""
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+    # One worker matches Phase 1's `max_concurrent_requests=2` budget; raising
+    # workers without raising the semaphore would silently let parallel
+    # research queries overwhelm 9router.
+    command:
+      - uvicorn
+      - orchestrator.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+
+    # Drop optional metadata that could leak host fingerprints.
+    labels:
+      org.opencontainers.image.title: "langchain-research-orchestrator"
+      org.opencontainers.image.version: "0.1.0"
+      org.opencontainers.image.source: "internal/orchestrator"
+
+networks:
+  orchestrator_dependencies:
+    external: true
+    name: orchestrator_dependencies
