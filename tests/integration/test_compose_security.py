@@ -30,6 +30,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_PATH = REPO_ROOT / "compose.yml"
@@ -37,6 +38,7 @@ DOCKERFILE_PATH = REPO_ROOT / "Dockerfile"
 ENV_EXAMPLE_PATH = REPO_ROOT / ".env.example"
 PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 LOCK_PATH = REPO_ROOT / "requirements.lock"
+SETTINGS_PATH = REPO_ROOT / "src" / "orchestrator" / "config.py"
 
 
 # ---------------------------------------------------------------------------
@@ -49,42 +51,16 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _section(text: str, header: str) -> str:
-    """Return the text under a YAML ``header:`` line up to the next header.
-
-    Lightweight enough for the small compose file we own; we do not pull
-    PyYAML to keep test dependencies minimal.
-    """
-
-    lines = text.splitlines()
-    start = None
-    for idx, line in enumerate(lines):
-        if line.strip() == header:
-            start = idx + 1
-            break
-    if start is None:
-        return ""
-    end = len(lines)
-    for idx in range(start, len(lines)):
-        stripped = lines[idx].lstrip()
-        if stripped and not stripped.startswith(("-", ">", "|")) and ":" in stripped.split("#", 1)[0]:
-            # next top-level-ish header
-            leading = len(lines[idx]) - len(lines[idx].lstrip())
-            if leading <= 2:
-                end = idx
-                break
-    return "\n".join(lines[start:end])
+def _load_compose(path: Path) -> dict:
+    return yaml.safe_load(_read(path))
 
 
 def _expected_settings_fields() -> set[str]:
     """Reflect Settings fields from the source rather than re-listing them."""
 
-    src = (REPO_ROOT / "src" / "orchestrator" / "config.py").read_text(
-        encoding="utf-8"
-    )
+    src = _read(SETTINGS_PATH)
     field_pattern = re.compile(r"^\s{4}([a-z_][a-z0-9_]*):\s", re.MULTILINE)
     fields = set(field_pattern.findall(src))
-    # Drop helper properties that are not settings
     fields.discard("is_local")
     return fields
 
@@ -97,6 +73,11 @@ def _expected_settings_fields() -> set[str]:
 @pytest.fixture(scope="module")
 def compose_text() -> str:
     return _read(COMPOSE_PATH)
+
+
+@pytest.fixture(scope="module")
+def compose_doc() -> dict:
+    return _load_compose(COMPOSE_PATH)
 
 
 @pytest.fixture(scope="module")
@@ -119,47 +100,49 @@ def pyproject_text() -> str:
     return _read(PYPROJECT_PATH)
 
 
+@pytest.fixture(scope="module")
+def orchestrator(compose_doc: dict) -> dict:
+    services = compose_doc.get("services", {})
+    assert set(services) == {"orchestrator"}, (
+        f"only the orchestrator service is allowed; found {sorted(services)!r}"
+    )
+    return services["orchestrator"]
+
+
 # ---------------------------------------------------------------------------
 # Network & service surface
 # ---------------------------------------------------------------------------
 
 
-def test_only_one_service(compose_text: str) -> None:
-    """The compose file must declare exactly one service (``orchestrator``)."""
+def test_only_one_service(orchestrator: dict) -> None:
+    """Sanity-check: the single service block is what other tests rely on."""
 
-    services_block = _section(compose_text, "services:")
-    # Sub-headers inside ``services:`` are top-level keys (no leading space).
-    sub_headers = [
-        line.strip().rstrip(":")
-        for line in services_block.splitlines()
-        if line and not line.startswith(" ") and line.lstrip()[0].isalpha()
-    ]
-    assert sub_headers == ["orchestrator"], (
-        f"only the orchestrator service is allowed; found {sub_headers!r}"
+    assert isinstance(orchestrator, dict)
+    assert orchestrator.get("container_name") == "orchestrator"
+
+
+def test_external_network_is_only_dependency(compose_doc: dict) -> None:
+    """``orchestrator_dependencies`` is the only network and is external."""
+
+    networks = compose_doc.get("networks", {})
+    assert set(networks) == {"orchestrator_dependencies"}, networks
+    entry = networks["orchestrator_dependencies"]
+    assert entry.get("external") is True
+    assert entry.get("name") == "orchestrator_dependencies"
+
+
+def test_orchestrator_joins_only_external_network(orchestrator: dict) -> None:
+    """The service must join exactly the external network."""
+
+    assert orchestrator.get("networks") == ["orchestrator_dependencies"], (
+        f"orchestrator must join only orchestrator_dependencies; got {orchestrator.get('networks')!r}"
     )
 
 
-def test_external_network_is_only_dependency(compose_text: str) -> None:
-    """The compose file must declare ``orchestrator_dependencies`` as external."""
+def test_no_dependency_services_or_depends_on(orchestrator: dict) -> None:
+    """``depends_on`` would re-introduce the dependency surface this plan removes."""
 
-    assert "orchestrator_dependencies:" in compose_text
-    networks_block = _section(compose_text, "networks:")
-    assert "external: true" in networks_block
-    assert "name: orchestrator_dependencies" in networks_block
-    # No second network definition
-    network_lines = [
-        line.strip()
-        for line in networks_block.splitlines()
-        if line.strip().endswith(":") and not line.strip().startswith("external")
-    ]
-    assert network_lines == ["orchestrator_dependencies:"], network_lines
-
-
-def test_no_dependency_services_or_depends_on(compose_text: str) -> None:
-    """``depends_on`` and second ``services`` would re-introduce the dependency
-    surface this plan removes. Both must be absent."""
-
-    assert "depends_on" not in compose_text, (
+    assert "depends_on" not in orchestrator, (
         "depends_on is forbidden; dependencies live on the external network"
     )
 
@@ -169,7 +152,6 @@ def test_no_fallback_default_endpoint(compose_text: str, env_example_text: str) 
 
     assert "NINE_ROUTER_BASE_URL:-http://9router:8000/v1" in compose_text
     assert "NINE_ROUTER_BASE_URL=http://9router:8000/v1" in env_example_text
-    # No localhost / 127.0.0.1 placeholder pointing model calls at the host.
     assert "NINE_ROUTER_BASE_URL:-http://localhost" not in compose_text
     assert "NINE_ROUTER_BASE_URL:-http://127.0.0.1" not in compose_text
 
@@ -179,77 +161,54 @@ def test_no_fallback_default_endpoint(compose_text: str, env_example_text: str) 
 # ---------------------------------------------------------------------------
 
 
-def test_loopback_published_port(compose_text: str) -> None:
+def test_loopback_published_port(orchestrator: dict) -> None:
     """Exactly one port mapping; loopback-only on 8000."""
 
-    port_lines = [
-        line.strip()
-        for line in compose_text.splitlines()
-        if line.strip().startswith("- ") and "127.0.0.1:" in line
-    ]
-    assert port_lines == [
-        '- "127.0.0.1:${APP_PORT:-8000}:8000"'
-    ], f"loopback-only port expected; got {port_lines!r}"
-
-    # Hard ban on 0.0.0.0 / LAN-side publishes
-    for forbidden in ("0.0.0.0:8000", "0.0.0.0:${", "${APP_PORT:-8000}:8000"):
-        assert forbidden not in compose_text, (
-            f"forbidden non-loopback publish string: {forbidden}"
-        )
+    ports = orchestrator.get("ports", [])
+    assert ports == ["127.0.0.1:${APP_PORT:-8000}:8000"], (
+        f"loopback-only port expected; got {ports!r}"
+    )
 
 
-def test_finite_resources(compose_text: str) -> None:
+def test_finite_resources(orchestrator: dict) -> None:
     """CPU and memory must be finite expressions, not ``unlimited``."""
 
-    cpus_line = next(
-        (line for line in compose_text.splitlines() if line.strip().startswith("cpus:")), None
-    )
-    assert cpus_line is not None, "cpus must be set"
-    cpus_value = cpus_line.split(":", 1)[1].strip()
-    assert cpus_value, "cpus value must not be empty"
-    # Allow ${ORCHESTRATOR_CPUS:-1.0} style with a numeric fallback
-    assert re.fullmatch(r'\$\{ORCHESTRATOR_CPUS:-[0-9]+(\.[0-9]+)?\}', cpus_value), (
-        f"cpus must use ORCHESTRATOR_CPUS with numeric fallback; got {cpus_value!r}"
+    cpus = orchestrator.get("cpus")
+    assert cpus is not None, "cpus must be set"
+    assert re.fullmatch(r'\$\{ORCHESTRATOR_CPUS:-[0-9]+(\.[0-9]+)?\}', cpus), (
+        f"cpus must use ORCHESTRATOR_CPUS with numeric fallback; got {cpus!r}"
     )
 
-    mem_line = next(
-        (line for line in compose_text.splitlines() if line.strip().startswith("mem_limit:")), None
-    )
-    assert mem_line is not None, "mem_limit must be set"
-    mem_value = mem_line.split(":", 1)[1].strip()
-    assert mem_value, "mem_limit must not be empty"
-    assert re.fullmatch(r'\$\{ORCHESTRATOR_MEM_LIMIT:-[0-9]+[kmg]\}', mem_value), (
-        f"mem_limit must use ORCHESTRATOR_MEM_LIMIT with numeric fallback; got {mem_value!r}"
+    mem_limit = orchestrator.get("mem_limit")
+    assert mem_limit is not None, "mem_limit must be set"
+    assert re.fullmatch(r'\$\{ORCHESTRATOR_MEM_LIMIT:-[0-9]+[kmg]\}', mem_limit), (
+        f"mem_limit must use ORCHESTRATOR_MEM_LIMIT with numeric fallback; got {mem_limit!r}"
     )
 
 
-def test_non_root_uid(compose_text: str) -> None:
+def test_non_root_uid(orchestrator: dict) -> None:
     """Runtime UID must be exactly 10001:10001."""
 
-    user_line = next(
-        (line for line in compose_text.splitlines() if line.strip().startswith("user:")), None
-    )
-    assert user_line is not None, "user directive is required"
-    assert user_line.split(":", 1)[1].strip().strip('"') == "10001:10001", (
-        f"non-root UID must be 10001:10001; got {user_line!r}"
+    assert orchestrator.get("user") == "10001:10001", (
+        f"non-root UID must be 10001:10001; got {orchestrator.get('user')!r}"
     )
 
 
-def test_capabilities_dropped_and_no_new_privileges(compose_text: str) -> None:
+def test_capabilities_dropped_and_no_new_privileges(orchestrator: dict) -> None:
     """All capabilities dropped, no-new-privileges enabled."""
 
-    assert "cap_drop:" in compose_text
-    cap_block = _section(compose_text, "cap_drop:")
-    assert "- ALL" in cap_block
-    assert "no-new-privileges:true" in compose_text
+    assert orchestrator.get("cap_drop") == ["ALL"]
+    assert orchestrator.get("security_opt") == ["no-new-privileges:true"]
 
 
-def test_read_only_filesystem_with_tmpfs(compose_text: str) -> None:
+def test_read_only_filesystem_with_tmpfs(orchestrator: dict) -> None:
     """Root filesystem is read-only; /tmp is the only writable scratch."""
 
-    assert "read_only: true" in compose_text
-    assert "tmpfs:" in compose_text
-    assert "/tmp:" in compose_text
+    assert orchestrator.get("read_only") is True
+    tmpfs = orchestrator.get("tmpfs", [])
+    assert any(entry.startswith("/tmp") for entry in tmpfs), (
+        f"/tmp must appear in tmpfs entries; got {tmpfs!r}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -257,44 +216,53 @@ def test_read_only_filesystem_with_tmpfs(compose_text: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_environment_covers_all_settings_fields(compose_text: str) -> None:
+def test_environment_covers_all_settings_fields(orchestrator: dict) -> None:
     """Every ``Settings`` field must appear in the compose environment block."""
 
-    env_block = _section(compose_text, "environment:")
-    declared = set(re.findall(r"^([A-Z][A-Z0-9_]+):", env_block, re.MULTILINE))
-    expected_settings = {
-        name.upper() for name in _expected_settings_fields()
-    }
+    env = orchestrator.get("environment", {})
+    declared = set(env)
+    expected_settings = {name.upper() for name in _expected_settings_fields()}
     missing = expected_settings - declared
     assert not missing, f"Settings fields missing from compose environment: {missing}"
-    # Resource vars must also be exposed
     assert {"ORCHESTRATOR_CPUS", "ORCHESTRATOR_MEM_LIMIT"}.issubset(declared), (
         "ORCHESTRATOR_CPUS and ORCHESTRATOR_MEM_LIMIT must be declared in environment"
     )
 
 
-def test_no_env_file_inheritance(compose_text: str) -> None:
+def test_no_env_file_inheritance(orchestrator: dict) -> None:
     """Operators must not accidentally leak host env via ``env_file``."""
 
-    assert "env_file:" not in compose_text, (
+    assert "env_file" not in orchestrator, (
         "env_file would silently inherit host environment; map explicitly"
     )
 
 
-def test_probe_and_tracing_off_by_default(compose_text: str) -> None:
+def test_probe_and_tracing_off_by_default(orchestrator: dict) -> None:
     """``ENABLE_MODEL_PROBE`` and ``LANGSMITH_TRACING`` must default to ``false``."""
 
-    env_block = _section(compose_text, "environment:")
-    assert re.search(
-        r"^ENABLE_MODEL_PROBE:\s+\$\{ENABLE_MODEL_PROBE:-false\}",
-        env_block,
-        re.MULTILINE,
-    ), "ENABLE_MODEL_PROBE default must be false"
-    assert re.search(
-        r"^LANGSMITH_TRACING:\s+\$\{LANGSMITH_TRACING:-false\}",
-        env_block,
-        re.MULTILINE,
-    ), "LANGSMITH_TRACING default must be false"
+    env = orchestrator.get("environment", {})
+    assert env.get("ENABLE_MODEL_PROBE") == "${ENABLE_MODEL_PROBE:-false}", (
+        f"ENABLE_MODEL_PROBE default must be false; got {env.get('ENABLE_MODEL_PROBE')!r}"
+    )
+    assert env.get("LANGSMITH_TRACING") == "${LANGSMITH_TRACING:-false}", (
+        f"LANGSMITH_TRACING default must be false; got {env.get('LANGSMITH_TRACING')!r}"
+    )
+
+
+def test_single_worker_command(orchestrator: dict) -> None:
+    """The container must run exactly one uvicorn worker."""
+
+    cmd = orchestrator.get("command", [])
+    assert cmd == [
+        "uvicorn",
+        "orchestrator.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--workers",
+        "1",
+    ], cmd
 
 
 # ---------------------------------------------------------------------------
@@ -302,15 +270,17 @@ def test_probe_and_tracing_off_by_default(compose_text: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_healthcheck_targets_liveness(compose_text: str) -> None:
+def test_healthcheck_targets_liveness(orchestrator: dict) -> None:
     """Healthcheck must hit ``/health/live`` with a bounded schedule."""
 
-    assert "healthcheck:" in compose_text
-    block = _section(compose_text, "healthcheck:")
-    assert "/health/live" in block
-    # Finite schedule
-    for directive in ("interval:", "timeout:", "retries:", "start_period:"):
-        assert directive in block, f"missing healthcheck directive: {directive}"
+    healthcheck = orchestrator.get("healthcheck")
+    assert healthcheck, "healthcheck must be defined"
+    test = healthcheck.get("test")
+    assert isinstance(test, list)
+    payload = " ".join(str(part) for part in test)
+    assert "/health/live" in payload
+    for directive in ("interval", "timeout", "retries", "start_period"):
+        assert directive in healthcheck, f"missing healthcheck directive: {directive}"
 
 
 # ---------------------------------------------------------------------------
@@ -337,10 +307,10 @@ def test_dockerfile_lockfile_before_source(dockerfile_text: str) -> None:
 def test_dockerfile_runs_as_non_root(dockerfile_text: str) -> None:
     """The image must set USER to a non-root account; the runtime UID is 10001."""
 
-    assert re.search(r"^\s*useradd.*--uid\s+10001", dockerfile_text, re.MULTILINE), (
+    assert re.search(r"\buseradd\b[^\n]*--uid\s+10001", dockerfile_text), (
         "Dockerfile must create a user with UID 10001"
     )
-    assert re.search(r"^\s*USER\s+orchestrator:10001", dockerfile_text, re.MULTILINE), (
+    assert re.search(r"^\s*USER\s+orchestrator:10001\s*$", dockerfile_text, re.MULTILINE), (
         "Dockerfile must USER orchestrator:10001"
     )
 
@@ -348,8 +318,9 @@ def test_dockerfile_runs_as_non_root(dockerfile_text: str) -> None:
 def test_dockerfile_base_is_python_312_slim(dockerfile_text: str) -> None:
     """Pinned base image, slim variant, exact tag."""
 
-    first_from = dockerfile_text.splitlines()[0]
-    assert first_from.startswith("FROM python:3.12.11-slim-bookworm"), first_from
+    from_match = re.search(r"^FROM\s+(\S+)", dockerfile_text, re.MULTILINE)
+    assert from_match is not None, "Dockerfile must declare a FROM"
+    assert from_match.group(1) == "python:3.12.11-slim-bookworm", from_match.group(1)
 
 
 def test_dockerfile_source_install_is_no_deps(dockerfile_text: str) -> None:
@@ -375,12 +346,23 @@ def test_lockfile_carries_hash_entries(lock_text: str) -> None:
 
 
 def test_lockfile_pins_match_pyproject(pyproject_text: str, lock_text: str) -> None:
-    """Every direct dep pinned in ``pyproject.toml`` (with ``==``) must
-    appear in ``requirements.lock`` with the same version."""
+    """Every direct *runtime* dep pinned in ``pyproject.toml`` (with ``==``)
+    must appear in ``requirements.lock`` with the same version. ``dev`` extras
+    are intentionally not part of the runtime lockfile."""
 
     pinned = re.findall(r'"([A-Za-z0-9_.\-]+)==([0-9][^"]*)"', pyproject_text)
     assert pinned, "pyproject.toml must pin direct deps with =="
+    dev_extras_match = re.search(
+        r"\[project\.optional-dependencies\]\s*dev\s*=\s*\[(?P<body>[^\]]+)\]",
+        pyproject_text,
+        re.DOTALL,
+    )
+    dev_packages: set[str] = set()
+    if dev_extras_match:
+        dev_packages = set(re.findall(r'"([A-Za-z0-9_.\-]+)', dev_extras_match.group("body")))
     for name, ver in pinned:
+        if name in dev_packages:
+            continue
         spec = f"{name}=={ver}"
         assert spec in lock_text, f"{spec} missing from requirements.lock"
 
