@@ -91,10 +91,16 @@ def test_env_loading_from_uppercase(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.nine_router_model == "qwen-test"
 
 
-def test_secret_values_are_not_leaked_in_str() -> None:
+def test_secret_values_have_explicit_redaction_marker() -> None:
+    """Settings stores secrets but they must be masked via the redaction layer."""
+
+    from orchestrator.core.redaction import REDACTED, redact
+
     settings = Settings(nine_router_api_key="unit-secret", langsmith_api_key="ls-secret")
 
-    rendered = str(settings.model_dump())
+    masked = redact(settings.model_dump())
 
-    assert "unit-secret" not in rendered
-    assert "ls-secret" not in rendered
+    assert masked["nine_router_api_key"] == REDACTED
+    assert masked["langsmith_api_key"] == REDACTED
+    # Non-secret values still readable.
+    assert masked["nine_router_model"] == "orchestrator-test"
