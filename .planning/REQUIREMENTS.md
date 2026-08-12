@@ -7,8 +7,8 @@
 
 ### Foundation
 
-- [x] **FOUND-01**: Operator can start one Docker Compose service with typed environment configuration, health checks, bounded resource limits, and internal-only dependency URLs. *Completed Phase 1 Plan 3 (`01-03-SUMMARY.md`); bounded input/concurrency primitives + always-registered `/internal/model-probe`.*
-- [x] **FOUND-02**: Service sends all model calls through configured 9router OpenAI-compatible endpoint and never exposes its credential to browser or MCP client. *Completed Phase 1 Plan 3 (`01-03-SUMMARY.md`); single ChatOpenAI adapter via `orchestrator.llm.build_adapter` with `max_retries=0` and no alternate endpoints.*
+- [x] **FOUND-01**: Operator can start one Docker Compose service with typed environment configuration, health checks, bounded resource limits, and internal-only dependency URLs. *Completed Phase 1 Plan 5 (`01-05-SUMMARY.md`); compose.yml runs only the orchestrator service on the pre-existing orchestrator_dependencies external network, binds loopback 127.0.0.1:8000, drops all caps, runs as UID 10001, and is shipped with a Dockerfile that installs hash-pinned requirements.lock before copying source.*
+- [x] **FOUND-02**: Service sends all model calls through configured 9router OpenAI-compatible endpoint and never exposes its credential to browser or MCP client. *Completed Phase 1 Plan 5 (`01-05-SUMMARY.md`); the deployment envelope carries the typed Settings contract through to the runtime container, and the static + runtime security tests assert that NINE_ROUTER_API_KEY, LANGSMITH_API_KEY, and Bearer tokens never appear in /health/live bodies, docker compose logs, or any checked-in artifact.*
 - [x] **FOUND-03**: Service assigns a correlation ID to every request and writes redacted structured JSON logs for request, model, tool, proposal, and error events. *Completed Phase 1 Plan 4 (`01-04-SUMMARY.md`); `TracingManager` redaction + `log_event` redaction cover every event category with the same sensitive-key set.*
 - [x] **FOUND-04**: Service emits redacted LangSmith traces correlated to request and research run IDs. *Completed Phase 1 Plan 4 (`01-04-SUMMARY.md`); `TracingManager.from_settings` wires LangSmith in lifespan, model-probe returns `trace_id` only when enabled, disabled mode is a strict no-op.*
 
@@ -47,7 +47,7 @@
 ### Deployment
 
 - [ ] **DEP-01**: Development deploy can expose only orchestrator/dashboard through Cloudflare Quick Tunnel while 9router, LightRAG, Cognee, CodeBadger, Postgres, and Redis remain private.
-- [ ] **DEP-02**: Deployment documentation defines secret handling, bootstrap admin preparation, Quick Tunnel dev-only limits, safe startup, health verification, and rollback without deleting persistent service state.
+- [x] **DEP-02**: Deployment documentation defines secret handling, bootstrap admin preparation, Quick Tunnel dev-only limits, safe startup, health verification, and rollback without deleting persistent service state. *Completed Phase 1 Plan 5 (`01-05-SUMMARY.md`); README.md documents operator-facing startup, loopback binding, secret-redaction policy, disabled-trace mode, and the no-live-credential rule; the static security test parses compose.yml/Dockerfile/.env.example as text and refuses to ship any sk-…/Bearer/key=value secret pattern.*
 - [ ] **DEP-03**: CodeBadger adapter can be disabled by default and its unavailable state cannot block research workflow using 9router, LightRAG, and Cognee.
 
 ## v2 Requirements
@@ -112,7 +112,7 @@
 - v1 requirements: 28 total
 - Mapped to phases: 28
 - Unmapped: 0
-- Complete: 4 (FOUND-01..FOUND-04)
+- Complete: 5 (FOUND-01..FOUND-04, DEP-02)
 
 ---
 *Requirements defined: 2026-08-12*
