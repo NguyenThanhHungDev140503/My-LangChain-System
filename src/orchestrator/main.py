@@ -41,7 +41,11 @@ def _valid_inbound_request_id(value: str) -> str | None:
 @asynccontextmanager
 async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
     configure_logging(settings)
-    log_event("startup", status="ok", env=settings.app_env, model=settings.nine_router_model)
+    log_event(
+        "startup",
+        status="ok",
+        detail={"env": settings.app_env, "model": settings.nine_router_model},
+    )
     app.state.settings = settings
     app.state.adapter = build_adapter(settings)
     app.state.ready = True
@@ -50,7 +54,7 @@ async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
     finally:
         app.state.ready = False
         app.state.adapter = None
-        log_event("shutdown", status="ok", env=settings.app_env)
+        log_event("shutdown", status="ok", detail={"env": settings.app_env})
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -69,19 +73,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request_id = _valid_inbound_request_id(inbound or "") or new_request_id()
         token = set_request_context(request_id)
         try:
-            log_event("request.start", method=request.method, path=request.url.path)
+            log_event(
+                "request.start",
+                detail={"method": request.method, "path": request.url.path},
+            )
             response: Response = await call_next(request)
         except BaseException:
-            log_event("request.error", method=request.method, path=request.url.path)
+            log_event(
+                "request.error",
+                detail={"method": request.method, "path": request.url.path},
+            )
             raise
         finally:
             clear_request_context(token)
         response.headers["X-Request-ID"] = request_id
         log_event(
             "request.end",
-            method=request.method,
-            path=request.url.path,
-            status=response.status_code,
+            detail={
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+            },
         )
         return response
 
