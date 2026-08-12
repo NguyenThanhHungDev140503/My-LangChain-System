@@ -1,11 +1,8 @@
-"""FastAPI application factory and entrypoint for the orchestrator service.
+"""FastAPI application factory and middleware composition.
 
-Phase 1 keeps the surface intentionally minimal: typed configuration, two
-health endpoints, and one Uvicorn worker (see ``docs/dependency-lockfile-workflow.md``
-and the deployment plan in Phase 6 for the runbook).
-
-The factory returns a configured ``FastAPI`` instance; ``main`` exists for the
-``uvicorn orchestrator.main:app`` invocation pattern.
+The factory wires typed settings, JSON logging, correlation ID middleware,
+and health endpoints. Composition only — route modules never read
+``os.environ`` and never construct external clients.
 """
 
 from __future__ import annotations
@@ -13,71 +10,86 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import structlog
-import structlog._log_levels as _levels
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 
+from orchestrator.api.health import ready as ready_endpoint
 from orchestrator.api.health import router as health_router
 from orchestrator.config import Settings, load_settings
+from orchestrator.core.ids import (
+    clear_request_context,
+    new_request_id,
+    set_request_context,
+)
+from orchestrator.observability.logging import configure_logging, log_event
 
-logger = structlog.get_logger(__name__)
+_REQUEST_ID_VALID_CHARS = set(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-"
+)
+_MAX_INBOUND_REQUEST_ID = 128
 
 
-_LOG_LEVEL_NAMES = {
-    "DEBUG": _levels.DEBUG,
-    "INFO": _levels.INFO,
-    "WARNING": _levels.WARNING,
-    "ERROR": _levels.ERROR,
-}
-
-
-def _configure_logging(settings: Settings) -> None:
-    structlog.configure(
-        processors=[
-            structlog.contextvars.merge_contextvars,
-            structlog.processors.add_log_level,
-            structlog.processors.TimeStamper(fmt="iso", utc=True),
-            structlog.processors.StackInfoRenderer(),
-            structlog.processors.format_exc_info,
-            structlog.processors.JSONRenderer(),
-        ],
-        wrapper_class=structlog.make_filtering_bound_logger(_LOG_LEVEL_NAMES[settings.log_level]),
-        logger_factory=structlog.PrintLoggerFactory(),
-        cache_logger_on_first_use=True,
-    )
+def _valid_inbound_request_id(value: str) -> str | None:
+    if not value or len(value) > _MAX_INBOUND_REQUEST_ID:
+        return None
+    if any(ch not in _REQUEST_ID_VALID_CHARS for ch in value):
+        return None
+    return value
 
 
 @asynccontextmanager
-async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
-    settings: Settings = app.state.settings
-    logger.info(
-        "orchestrator.startup",
-        service=settings.app_name,
-        environment=settings.environment,
-        enable_model_probe=settings.enable_model_probe,
-    )
+async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
+    configure_logging(settings)
+    log_event("startup", status="ok", env=settings.app_env, model=settings.nine_router_model)
+    app.state.settings = settings
+    app.state.ready = True
     try:
         yield
     finally:
-        logger.info("orchestrator.shutdown", service=settings.app_name)
+        app.state.ready = False
+        log_event("shutdown", status="ok", env=settings.app_env)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    """Construct the FastAPI application with validated settings."""
+    """Build a configured ``FastAPI`` instance for tests or production."""
 
     resolved = settings or load_settings()
-    _configure_logging(resolved)
-
     app = FastAPI(
-        title=resolved.app_name,
+        title="LangChain Research Orchestrator",
         version="0.1.0",
-        lifespan=_lifespan,
-        docs_url="/docs" if resolved.is_development else None,
-        redoc_url=None,
+        lifespan=lambda _a: _lifespan(app, resolved),
     )
-    app.state.settings = resolved
+
+    @app.middleware("http")
+    async def _request_id_middleware(request: Request, call_next):
+        inbound = request.headers.get("X-Request-ID")
+        request_id = _valid_inbound_request_id(inbound or "") or new_request_id()
+        token = set_request_context(request_id)
+        try:
+            log_event("request.start", method=request.method, path=request.url.path)
+            response: Response = await call_next(request)
+        except BaseException:
+            log_event("request.error", method=request.method, path=request.url.path)
+            raise
+        finally:
+            clear_request_context(token)
+        response.headers["X-Request-ID"] = request_id
+        log_event(
+            "request.end",
+            method=request.method,
+            path=request.url.path,
+            status=response.status_code,
+        )
+        return response
 
     app.include_router(health_router)
+
+    @app.get("/health/ready", include_in_schema=False)
+    async def _ready_alias(request: Request):
+        return ready_endpoint(
+            request.app.state.settings,  # type: ignore[attr-defined]
+            ready=bool(getattr(request.app.state, "ready", False)),
+        )
+
     return app
 
 

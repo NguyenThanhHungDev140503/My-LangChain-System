@@ -1,93 +1,45 @@
 """Liveness and readiness endpoints.
 
-The orchestrator must report process health without depending on any external
-service so a sidecar or platform can restart it on crash. Readiness adds one
-optional dependency: when ``enable_model_probe`` is true the readiness endpoint
-performs a cheap 9router call to confirm the model gateway is reachable.
+The orchestrator exposes two probes:
 
-Both endpoints are dependency-free at the FastAPI routing layer so they remain
-responsive during partial startup, before auth or research services are wired
-in by later plans.
+* ``GET /health/live`` — liveness. Always returns 200 when the process can
+  answer HTTP. Performs no dependency checks.
+* ``GET /health/ready`` — readiness. Returns 200 only when ``Settings`` are
+  valid and the typed configuration is initialized. It must NOT perform a
+  model call; doing so would couple startup to 9router availability.
 """
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Any
 
-import httpx
-from fastapi import APIRouter, Depends, Request, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter
 
 from orchestrator.config import Settings
 
 router = APIRouter(tags=["health"])
 
 
-class HealthStatus(BaseModel):
-    """Response payload shared by liveness and readiness."""
+def _safe_payload(settings: Settings, *, ready: bool) -> dict[str, Any]:
+    """Build a minimal response that never exposes credentials."""
 
-    status: str = Field(description="Overall status: ok | starting | degraded.")
-    service: str = Field(description="Configured service name.")
-    environment: str = Field(description="Deployment environment label.")
-    enable_model_probe: bool = Field(
-        description="Whether readiness probes the model gateway."
-    )
-
-
-def _settings_dep(request: Request) -> Settings:
-    settings = getattr(request.app.state, "settings", None)
-    if settings is None:  # pragma: no cover - defensive guard for misconfigured startup
-        raise RuntimeError("Settings not initialised on application state")
-    return settings
+    return {
+        "status": "ok" if ready else "starting",
+        "service": "langchain-research-orchestrator",
+        "env": settings.app_env,
+        "model": settings.nine_router_model,
+    }
 
 
-SettingsDep = Annotated[Settings, Depends(_settings_dep)]
+@router.get("/health/live")
+async def live(settings: Settings) -> dict[str, Any]:
+    """Process liveness — always 200, no dependencies."""
+
+    return _safe_payload(settings, ready=True)
 
 
-@router.get("/health/live", response_model=HealthStatus, status_code=status.HTTP_200_OK)
-async def liveness(settings: SettingsDep) -> HealthStatus:
-    """Cheap process-up check used by orchestrators and load balancers."""
+@router.get("/health/ready")
+async def ready(settings: Settings, ready: bool = False) -> dict[str, Any]:
+    """Readiness — 200 only after valid configuration initialization."""
 
-    return HealthStatus(
-        status="ok",
-        service=settings.app_name,
-        environment=settings.environment,
-        enable_model_probe=settings.enable_model_probe,
-    )
-
-
-@router.get("/health/ready", response_model=HealthStatus)
-async def readiness(
-    settings: SettingsDep,
-    response_model: type[HealthStatus] = HealthStatus,
-) -> HealthStatus:
-    """Readiness signal — returns 200 only when configuration is initialized."""
-
-    if not settings.enable_model_probe:
-        return HealthStatus(
-            status="ok",
-            service=settings.app_name,
-            environment=settings.environment,
-            enable_model_probe=False,
-        )
-
-    try:
-        async with httpx.AsyncClient(timeout=2.0) as client:
-            await client.get(
-                str(settings.nine_router_base_url).rstrip("/") + "/models",
-                headers={"Authorization": f"Bearer {settings.nine_router_api_key}"},
-            )
-    except httpx.HTTPError:
-        return HealthStatus(
-            status="degraded",
-            service=settings.app_name,
-            environment=settings.environment,
-            enable_model_probe=True,
-        )
-
-    return HealthStatus(
-        status="ok",
-        service=settings.app_name,
-        environment=settings.environment,
-        enable_model_probe=True,
-    )
+    return _safe_payload(settings, ready=ready)
