@@ -7,3 +7,12 @@ langchain==0.3.21
 langchain-core==0.3.55
 langchain-openai==0.2.12
 langsmith==0.3.45
+sqlalchemy>=2.0
+asyncpg>=0.29
+alembic>=1.13
+pwdlib[argon2]>=0.2.0
+pyjwt>=2.8.0
+redis>=5.0
+httpx==0.28.1
+# mcp==1.12.4 chosen for v1 Streamable HTTP compatibility; v2 is excluded until separately tested migration
+mcp==1.12.4

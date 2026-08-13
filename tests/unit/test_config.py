@@ -42,6 +42,47 @@ def test_blank_langsmith_credential_is_rejected() -> None:
         Settings(langsmith_api_key="")
 
 
+def test_retrieval_and_mcp_settings_validation() -> None:
+    # Blank retrieval credentials
+    with pytest.raises(ValidationError):
+        Settings(lightrag_api_key="   ")
+    with pytest.raises(ValidationError):
+        Settings(cognee_api_key="")
+
+    # URL with credentials
+    with pytest.raises(ValidationError):
+        Settings(lightrag_base_url="http://user:pass@lightrag:8020")  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        Settings(cognee_base_url="http://user:pass@cognee:8000")  # type: ignore[arg-type]
+
+    # Out of range evidence limits
+    with pytest.raises(ValidationError):
+        Settings(max_evidence_chars_per_source=0)
+    with pytest.raises(ValidationError):
+        Settings(max_evidence_chars_total=0)
+
+    # Rejected mcp_allowed_origins
+    invalid_origins = [
+        ("*",),
+        ("https://user:pass@admin.orchestrator.test",),
+        ("https://admin.orchestrator.test/path",),
+        ("https://admin.orchestrator.test?x=1",),
+        ("ftp://admin.orchestrator.test",),
+        ("not-a-url",),
+        ("https://admin.orchestrator.test  ",),
+        ("https://admin.orchestrator.test", "https://admin.orchestrator.test"),  # duplicate
+    ]
+    for orig in invalid_origins:
+        with pytest.raises(ValidationError):
+            Settings(mcp_allowed_origins=orig)
+
+    # Valid origin passes
+    valid_settings = Settings(
+        mcp_allowed_origins=("https://admin.orchestrator.test", "http://localhost:3000")
+    )
+    assert len(valid_settings.mcp_allowed_origins) == 2
+
+
 def test_url_with_credentials_is_rejected() -> None:
     with pytest.raises(ValidationError):
         Settings(nine_router_base_url="http://user:token@9router:8000/v1")  # type: ignore[arg-type]

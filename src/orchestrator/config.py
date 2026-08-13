@@ -9,9 +9,17 @@ providers in ``orchestrator.api`` modules.
 from __future__ import annotations
 
 from typing import Literal
+from urllib.parse import urlparse
 
-from pydantic import Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class CogneeReadOperation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    method: Literal["POST"] = "POST"
+    path: Literal["/api/v1/search"] = "/api/v1/search"
 
 
 class Settings(BaseSettings):
@@ -110,29 +118,122 @@ class Settings(BaseSettings):
         description="LangSmith project name used for trace grouping.",
     )
 
-    @field_validator("nine_router_api_key")
+    admin_email: str = Field(
+        default="admin@orchestrator.local",
+        description="Initial single-admin email address.",
+    )
+    admin_password_hash: str = Field(
+        default="$argon2id$v=19$m=65536,t=3,p=4$placeholder",
+        description="Initial single-admin Argon2id password hash.",
+    )
+
+    secret_key: str = Field(
+        default="replace-with-secret-key-at-least-32-chars-long",
+        min_length=16,
+        description="JWT secret key for access token signature.",
+    )
+    access_token_expire_minutes: int = Field(
+        default=15,
+        gt=0,
+        description="Expiration time in minutes for short-lived access JWT.",
+    )
+
+    lightrag_base_url: HttpUrl = Field(
+        default=HttpUrl("http://lightrag:8020"),
+        description="Base URL for internal LightRAG service.",
+    )
+    lightrag_api_key: str = Field(
+        default="replace-with-secret",
+        min_length=1,
+        description="API key for LightRAG service.",
+    )
+    lightrag_mode: Literal["local", "global", "hybrid", "naive", "mix"] = Field(
+        default="hybrid",
+        description="Fixed read mode for LightRAG context queries.",
+    )
+
+    cognee_base_url: HttpUrl = Field(
+        default=HttpUrl("http://cognee:8000"),
+        description="Base URL for internal Cognee service.",
+    )
+    cognee_api_key: str = Field(
+        default="replace-with-secret",
+        min_length=1,
+        description="API key for Cognee service.",
+    )
+    cognee_read_operation: CogneeReadOperation = Field(
+        default_factory=CogneeReadOperation,
+        frozen=True,
+        description="Immutable single allowlisted operation for Cognee.",
+    )
+
+    research_datasets: dict[str, dict[str, str]] = Field(
+        default_factory=lambda: {
+            "default": {"lightrag": "default", "cognee": "main_dataset"}
+        },
+        description="Immutable mapping from public dataset names to upstream dataset identifiers.",
+    )
+    max_evidence_chars_per_source: int = Field(
+        default=500,
+        gt=0,
+        le=500,
+        description="Maximum characters in excerpt for a single citation.",
+    )
+    max_evidence_chars_total: int = Field(
+        default=4000,
+        gt=0,
+        description="Maximum total characters across all evidence in a request.",
+    )
+    mcp_allowed_origins: tuple[str, ...] = Field(
+        default_factory=tuple,
+        frozen=True,
+        description="Allowlisted exact HTTP/HTTPS origins for MCP CORS/transport.",
+    )
+
+    @field_validator("nine_router_api_key", "lightrag_api_key", "cognee_api_key", "langsmith_api_key")
     @classmethod
     def _reject_empty_credential(cls, value: str) -> str:
         stripped = value.strip()
         if not stripped:
-            raise ValueError("nine_router_api_key must not be blank")
+            raise ValueError("Credential API keys must not be blank")
         return stripped
 
-    @field_validator("nine_router_base_url")
+    @field_validator("nine_router_base_url", "lightrag_base_url", "cognee_base_url")
     @classmethod
     def _reject_credential_in_url(cls, value: HttpUrl) -> HttpUrl:
-        # HttpUrl already enforces scheme/host; defense in depth against userinfo.
         if "@" in str(value):
-            raise ValueError("nine_router_base_url must not embed credentials")
+            raise ValueError("Service Base URLs must not embed credentials")
         return value
 
-    @field_validator("langsmith_api_key")
+    @field_validator("research_datasets")
     @classmethod
-    def _reject_empty_langsmith_credential(cls, value: str) -> str:
-        stripped = value.strip()
-        if not stripped:
-            raise ValueError("langsmith_api_key must not be blank")
-        return stripped
+    def _validate_research_datasets(cls, value: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+        if not value:
+            raise ValueError("research_datasets must not be empty")
+        for k, v in value.items():
+            if "lightrag" not in v or "cognee" not in v:
+                raise ValueError(f"dataset mapping '{k}' must contain both 'lightrag' and 'cognee'")
+        return value
+
+    @field_validator("mcp_allowed_origins")
+    @classmethod
+    def _validate_mcp_allowed_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
+        seen = set()
+        for orig in origins:
+            if orig != orig.strip():
+                raise ValueError(f"Origin cannot contain leading or trailing whitespace: {orig!r}")
+            if orig in seen:
+                raise ValueError(f"Duplicate origin in mcp_allowed_origins: {orig}")
+            seen.add(orig)
+
+            parsed = urlparse(orig)
+            if parsed.scheme not in {"http", "https"}:
+                raise ValueError(f"Origin scheme must be http or https: {orig}")
+            if not parsed.netloc or "@" in parsed.netloc:
+                raise ValueError(f"Invalid netloc or userinfo in origin: {orig}")
+            if parsed.path or parsed.params or parsed.query or parsed.fragment:
+                raise ValueError(f"Origin must not contain path, query, or fragment: {orig}")
+        return origins
 
     @property
     def is_local(self) -> bool:
