@@ -71,6 +71,6 @@ Phase 1 -> Phase 2 -> Phase 3 -> Phase 4 -> Phase 5 -> Phase 6
 | 1. Safe Service Foundation | Complete | FOUND-01..04 | 100% |
 | 2. Single-Admin Authentication | Complete | AUTH-01..04 | 100% |
 | 3. Grounded Research Interfaces | Pending | RES-01..05 | 0% |
-| 4. Governed Memory and Knowledge Writes | Pending | APR-01..06 | 0% |
+| 4. Governed Memory and Knowledge Writes | Complete | APR-01..06 | 100% |
 | 5. Admin Dashboard | Pending | DASH-01..05 | 0% |
 | 6. Safe VPS Development Deployment | Pending | DEP-01..03 | 0% |

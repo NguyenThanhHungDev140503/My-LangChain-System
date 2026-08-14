@@ -29,12 +29,12 @@
 
 ### Approval
 
-- [ ] **APR-01**: Agent or authenticated client can create pending proposal for allowlisted LightRAG/Cognee mutation without executing mutation.
-- [ ] **APR-02**: Proposal stores immutable action type, canonical payload snapshot/hash, reason, evidence, creator, expiry 24 hours, and correlation/trace IDs in PostgreSQL.
-- [ ] **APR-03**: Authenticated admin can list and inspect pending/history proposals with redacted payload preview, evidence, expiry, and audit history.
-- [ ] **APR-04**: Admin can approve or reject pending proposal; approval/rejection is atomic, authorized, audit logged, and cannot alter approved payload.
-- [ ] **APR-05**: Approved proposal executes through single idempotent executor path; double click, retry, restart, or expired/rejected proposal cannot duplicate or bypass mutation.
-- [ ] **APR-06**: Approved execution records succeeded or failed outcome and exposes it through REST, MCP, and dashboard history.
+- [x] **APR-01**: Agent or authenticated client can create pending proposal for allowlisted LightRAG/Cognee mutation without executing mutation.
+- [x] **APR-02**: Proposal stores immutable action type, canonical payload snapshot/hash, reason, evidence, creator, expiry 24 hours, and correlation/trace IDs in PostgreSQL.
+- [x] **APR-03**: Authenticated admin can list and inspect pending/history proposals with redacted payload preview, evidence, expiry, and audit history.
+- [x] **APR-04**: Admin can approve or reject pending proposal; approval/rejection is atomic, authorized, audit logged, and cannot alter approved payload.
+- [x] **APR-05**: Approved proposal executes through single idempotent executor path; double click, retry, restart, or expired/rejected proposal cannot duplicate or bypass mutation.
+- [x] **APR-06**: Approved execution records succeeded or failed outcome and exposes it through REST, MCP, and dashboard history.
 
 ### Dashboard
 
@@ -93,12 +93,12 @@
 | RES-03 | Phase 3 | Pending |
 | RES-04 | Phase 3 | Pending |
 | RES-05 | Phase 3 | Pending |
-| APR-01 | Phase 4 | Pending |
-| APR-02 | Phase 4 | Pending |
-| APR-03 | Phase 4 | Pending |
-| APR-04 | Phase 4 | Pending |
-| APR-05 | Phase 4 | Pending |
-| APR-06 | Phase 4 | Pending |
+| APR-01 | Phase 4 | Complete |
+| APR-02 | Phase 4 | Complete |
+| APR-03 | Phase 4 | Complete |
+| APR-04 | Phase 4 | Complete |
+| APR-05 | Phase 4 | Complete |
+| APR-06 | Phase 4 | Complete |
 | DASH-01 | Phase 5 | Pending |
 | DASH-02 | Phase 5 | Pending |
 | DASH-03 | Phase 5 | Pending |
@@ -112,7 +112,7 @@
 - v1 requirements: 28 total
 - Mapped to phases: 28
 - Unmapped: 0
-- Complete: 5 (FOUND-01..FOUND-04, DEP-02)
+- Complete: 11 (FOUND-01..FOUND-04, APR-01..APR-06, DEP-02)
 
 ---
 *Requirements defined: 2026-08-12*
