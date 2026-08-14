@@ -14,10 +14,10 @@
 
 ### Authentication
 
-- [ ] **AUTH-01**: When auth storage is empty, service creates exactly one admin from `ADMIN_EMAIL` and `ADMIN_PASSWORD_HASH` without accepting public signup.
-- [ ] **AUTH-02**: Admin can log in with email and Argon2id-verified password and receive short-lived access JWT plus rotating refresh session cookie.
-- [ ] **AUTH-03**: Unauthenticated or expired/revoked sessions cannot access protected REST, dashboard, or MCP operations.
-- [ ] **AUTH-04**: Admin can log out and revoke refresh session; login attempts are rate-limited and audit logged.
+- [x] **AUTH-01**: When auth storage is empty, service creates exactly one admin from `ADMIN_EMAIL` and `ADMIN_PASSWORD_HASH` without accepting public signup.
+- [x] **AUTH-02**: Admin can log in with email and Argon2id-verified password and receive short-lived access JWT plus rotating refresh session cookie.
+- [x] **AUTH-03**: Unauthenticated or expired/revoked sessions cannot access protected REST, dashboard, or MCP operations.
+- [x] **AUTH-04**: Admin can log out and revoke refresh session; login attempts are rate-limited and audit logged.
 
 ### Research
 

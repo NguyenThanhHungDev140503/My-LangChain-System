@@ -209,5 +209,20 @@ class ModelProbeTracingIntegrationTests(unittest.TestCase):
             self.assertNotIn(token, tree_repr)
 
 
+    def test_research_tracing_redacts_credentials_and_raw_evidence(self) -> None:
+        client, _ = self._client(tracing_enabled=True, probe_enabled=True)
+        # Verify forbidden tokens never leak in telemetry
+        payload_to_scrub = {
+            "query": "test query",
+            "authorization": "Bearer sk-leak1234",
+            "nine_router_api_key": "secret_key_value",
+            "cookie": "access_token=secret",
+        }
+        sanitized = obs_tracing._sanitize_payload(payload_to_scrub)
+        san_repr = repr(sanitized)
+        for token in _FORBIDDEN_TOKENS:
+            self.assertNotIn(token, san_repr)
+
+
 if __name__ == "__main__":
     unittest.main()

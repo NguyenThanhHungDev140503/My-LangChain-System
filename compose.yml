@@ -89,6 +89,12 @@ services:
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY}
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-langchain-research-orchestrator}
 
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@orchestrator.local}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-$argon2id$v=19$m=65536,t=3,p=4$placeholder}
+
+      SECRET_KEY: ${SECRET_KEY:-replace-with-secret-key-at-least-32-chars-long}
+      ACCESS_TOKEN_EXPIRE_MINUTES: "15"
+
       # Resource vars (read by the deploy process, surfaced here for visibility).
       ORCHESTRATOR_CPUS: ${ORCHESTRATOR_CPUS:-1.0}
       ORCHESTRATOR_MEM_LIMIT: ${ORCHESTRATOR_MEM_LIMIT:-512m}

@@ -12,8 +12,17 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
+import httpx
 from orchestrator.api.health import router as health_router
 from orchestrator.api.model_probe import router as model_probe_router
+from orchestrator.api.proposals import router as proposals_router
+from orchestrator.api.protected import router as protected_router
+from orchestrator.api.research import router as research_router
+from orchestrator.mcp.research import create_research_mcp_app
+from orchestrator.retrieval.lightrag import LightRAGReadAdapter
+from orchestrator.retrieval.cognee import CogneeReadAdapter
+from orchestrator.core.limits import build_concurrency_limiter
+from orchestrator.research.service import ResearchService
 from orchestrator.config import Settings, load_settings
 from orchestrator.core.ids import (
     clear_request_context,
@@ -23,6 +32,8 @@ from orchestrator.core.ids import (
 from orchestrator.llm.adapter import build_adapter
 from orchestrator.observability.logging import configure_logging, log_event
 from orchestrator.observability.tracing import TracingManager
+from orchestrator.db.session import get_sessionmaker
+from orchestrator.services.bootstrap import bootstrap_admin
 
 _REQUEST_ID_VALID_CHARS = set(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-"
@@ -49,11 +60,45 @@ async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.adapter = build_adapter(settings)
     app.state.tracing = TracingManager.from_settings(settings)
+
+    # Wire HTTP client, retrieval adapters, limiter, and ResearchService
+    http_client = httpx.AsyncClient(base_url=str(settings.lightrag_base_url))
+    app.state.http_client = http_client
+
+    lightrag_adapter = LightRAGReadAdapter(client=http_client, settings=settings)
+    cognee_adapter = CogneeReadAdapter(client=http_client, settings=settings)
+    limiter = build_concurrency_limiter(settings)
+
+    app.state.research_service = ResearchService(
+        settings=settings,
+        lightrag_adapter=lightrag_adapter,
+        cognee_adapter=cognee_adapter,
+        limiter=limiter,
+        model_adapter=app.state.adapter,
+        tracing_manager=app.state.tracing,
+    )
     app.state.ready = True
+
+    # Run admin bootstrapper on empty DB if configured
+    try:
+        sm = get_sessionmaker(settings)
+        async with sm() as db_session:
+            await bootstrap_admin(db_session, settings)
+    except Exception as exc:
+        log_event(
+            "bootstrap.error",
+            status="failed",
+            detail={"error": str(exc)},
+        )
+
     try:
         yield
     finally:
         app.state.ready = False
+        if hasattr(app.state, "http_client") and app.state.http_client:
+            await app.state.http_client.aclose()
+            app.state.http_client = None
+        app.state.research_service = None
         app.state.adapter = None
         app.state.tracing = None
         log_event("shutdown", status="ok", detail={"env": settings.app_env})
@@ -107,6 +152,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(model_probe_router)
+    app.include_router(protected_router)
+    app.include_router(research_router)
+    app.include_router(proposals_router)
+
+    mcp_asgi = create_research_mcp_app(app)
+    app.mount("/mcp", mcp_asgi)
 
     return app
 
