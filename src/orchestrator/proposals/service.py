@@ -6,18 +6,150 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orchestrator.core.redaction import redact
 from orchestrator.db.models import AuditLog, Proposal, User
 from orchestrator.observability.logging import log_event
 from orchestrator.proposals.canonical import canonicalize_payload
-from orchestrator.proposals.schemas import ProposalCreateRequest
+from orchestrator.proposals.schemas import (
+    AuditLogResponse,
+    ProposalCreateRequest,
+    ProposalDetailResponse,
+    ProposalListResponse,
+    ProposalSummaryResponse,
+)
 
 
 class ProposalService:
     """Service encapsulating proposal lifecycle management."""
+
+    async def list_proposals(
+        self,
+        db: AsyncSession,
+        status_filter: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> ProposalListResponse:
+        """List proposals with optional status filter and pagination."""
+        query = select(Proposal)
+        count_query = select(func.count()).select_from(Proposal)
+
+        if status_filter:
+            query = query.where(Proposal.status == status_filter)
+            count_query = count_query.where(Proposal.status == status_filter)
+
+        query = query.order_by(Proposal.created_at.desc()).limit(limit).offset(offset)
+
+        total_res = await db.execute(count_query)
+        total = total_res.scalar_one()
+
+        res = await db.execute(query)
+        proposals = res.scalars().all()
+
+        summaries = [
+            ProposalSummaryResponse(
+                id=p.id,
+                action_type=p.action_type,
+                payload_preview=redact(p.payload),
+                payload_hash=p.payload_hash,
+                reason=p.reason,
+                status=p.status,
+                created_by_actor=p.created_by_actor,
+                created_at=p.created_at,
+                expires_at=p.expires_at,
+            )
+            for p in proposals
+        ]
+
+        return ProposalListResponse(
+            proposals=summaries,
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def get_proposal_detail(
+        self,
+        db: AsyncSession,
+        proposal_id: uuid.UUID,
+    ) -> ProposalDetailResponse | None:
+        """Get full proposal details, lazy updating expiry if needed."""
+        stmt = select(Proposal).where(Proposal.id == proposal_id)
+        res = await db.execute(stmt)
+        proposal = res.scalar_one_or_none()
+
+        if not proposal:
+            return None
+
+        now = datetime.now(timezone.utc)
+
+        # Check lazy 24h expiry
+        if proposal.status == "pending" and proposal.expires_at < now:
+            proposal.status = "expired"
+
+            audit_log = AuditLog(
+                id=uuid.uuid4(),
+                event_type="proposal_expired",
+                user_id=None,
+                correlation_id=proposal.correlation_id,
+                detail={
+                    "proposal_id": str(proposal.id),
+                    "action_type": proposal.action_type,
+                    "reason": "Proposal expired lazily upon access",
+                },
+                created_at=now,
+            )
+            db.add(audit_log)
+            await db.commit()
+            await db.refresh(proposal)
+
+            log_event(
+                "proposal_expired",
+                proposal_id=str(proposal.id),
+                detail={
+                    "action_type": proposal.action_type,
+                },
+            )
+
+        # Fetch associated audit logs
+        audit_stmt = (
+            select(AuditLog)
+            .where(
+                AuditLog.detail["proposal_id"].as_string() == str(proposal.id)
+            )
+            .order_by(AuditLog.created_at.asc())
+        )
+        audit_res = await db.execute(audit_stmt)
+        audit_logs = audit_res.scalars().all()
+
+        audit_log_responses = [
+            AuditLogResponse.model_validate(log) for log in audit_logs
+        ]
+
+        return ProposalDetailResponse(
+            id=proposal.id,
+            action_type=proposal.action_type,
+            payload=proposal.payload,
+            payload_preview=redact(proposal.payload),
+            payload_hash=proposal.payload_hash,
+            reason=proposal.reason,
+            evidence=proposal.evidence,
+            status=proposal.status,
+            created_by_user_id=proposal.created_by_user_id,
+            created_by_actor=proposal.created_by_actor,
+            approved_by_user_id=proposal.approved_by_user_id,
+            rejection_reason=proposal.rejection_reason,
+            execution_result=proposal.execution_result,
+            error_detail=proposal.error_detail,
+            correlation_id=proposal.correlation_id,
+            trace_id=proposal.trace_id,
+            created_at=proposal.created_at,
+            expires_at=proposal.expires_at,
+            updated_at=proposal.updated_at,
+            audit_logs=audit_log_responses,
+        )
 
     async def create_proposal(
         self,

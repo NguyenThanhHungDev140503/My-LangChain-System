@@ -64,6 +64,19 @@ class ProposalRejectRequest(BaseModel):
     )
 
 
+class AuditLogResponse(BaseModel):
+    """Schema for audit log entry."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    event_type: str
+    user_id: uuid.UUID | None = None
+    correlation_id: str | None = None
+    detail: dict[str, Any]
+    created_at: datetime
+
+
 class ProposalResponse(BaseModel):
     """Full detail response schema for a proposal."""
 
@@ -103,3 +116,39 @@ class ProposalSummaryResponse(BaseModel):
     created_by_actor: str
     created_at: datetime
     expires_at: datetime
+
+
+class ProposalListResponse(BaseModel):
+    """Paginated list response for proposals."""
+
+    proposals: list[ProposalSummaryResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class ProposalDetailResponse(BaseModel):
+    """Full detail response schema for a proposal with redacted preview and audit logs."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    action_type: str
+    payload: dict[str, Any]
+    payload_preview: dict[str, Any]
+    payload_hash: str
+    reason: str
+    evidence: dict[str, Any]
+    status: str
+    created_by_user_id: uuid.UUID | None = None
+    created_by_actor: str
+    approved_by_user_id: uuid.UUID | None = None
+    rejection_reason: str | None = None
+    execution_result: dict[str, Any] | None = None
+    error_detail: str | None = None
+    correlation_id: str | None = None
+    trace_id: str | None = None
+    created_at: datetime
+    expires_at: datetime
+    updated_at: datetime
+    audit_logs: list[AuditLogResponse] = Field(default_factory=list)

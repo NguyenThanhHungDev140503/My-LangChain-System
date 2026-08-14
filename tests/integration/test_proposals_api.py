@@ -133,3 +133,124 @@ async def test_create_proposal_rest_api(async_db: AsyncSession):
     assert audit_log is not None
     assert audit_log.detail["proposal_id"] == str(prop.id)
 
+
+@pytest.mark.asyncio
+async def test_list_and_get_proposal_detail_rest_api(async_db: AsyncSession):
+    """Test GET /api/v1/proposals listing, filtering, and GET /api/v1/proposals/{id} detail with lazy expiry."""
+    settings = Settings(
+        ADMIN_EMAIL="admin@example.com",
+        ADMIN_PASSWORD_HASH=hash_password("admin_password_123"),
+        JWT_SECRET_KEY="test_jwt_secret_key_for_proposals_testing_min_32_bytes",
+        NINE_ROUTER_API_KEY="sk-dummy-key",
+    )
+    app = create_app(settings)
+    fake_redis = FakeRedis()
+    session_store = SessionStore(fake_redis)
+    app.state.session_store = session_store
+
+    async def _override_get_db():
+        yield async_db
+
+    app.dependency_overrides[get_db] = _override_get_db
+
+    # Create admin user
+    user_id = uuid.uuid4()
+    admin_user = User(
+        id=user_id,
+        email="admin@example.com",
+        password_hash=hash_password("admin_password_123"),
+        is_admin=True,
+        is_active=True,
+    )
+    async_db.add(admin_user)
+
+    # Seed proposals: 1 pending, 1 expired pending, 1 rejected
+    now = datetime.now(timezone.utc)
+    p_pending = Proposal(
+        id=uuid.uuid4(),
+        action_type="lightrag_text_ingest",
+        payload={"secret_key": "sk-secret-12345678901234567890", "text": "Hello world"},
+        payload_hash="a" * 64,
+        reason="Reason 1",
+        status="pending",
+        created_by_actor="test:user",
+        created_at=now,
+        expires_at=now + timedelta(hours=24),
+        updated_at=now,
+    )
+    p_expired = Proposal(
+        id=uuid.uuid4(),
+        action_type="cognee_memory_ingest",
+        payload={"data": "Old data"},
+        payload_hash="b" * 64,
+        reason="Reason 2",
+        status="pending",
+        created_by_actor="test:user",
+        created_at=now - timedelta(hours=30),
+        expires_at=now - timedelta(hours=6),
+        updated_at=now - timedelta(hours=30),
+    )
+    p_rejected = Proposal(
+        id=uuid.uuid4(),
+        action_type="lightrag_delete",
+        payload={"doc_id": "123"},
+        payload_hash="c" * 64,
+        reason="Reason 3",
+        status="rejected",
+        rejection_reason="Not needed",
+        created_by_actor="test:user",
+        created_at=now,
+        expires_at=now + timedelta(hours=24),
+        updated_at=now,
+    )
+    async_db.add_all([p_pending, p_expired, p_rejected])
+    await async_db.commit()
+
+    session_id = uuid.uuid4()
+    await session_store.store_refresh_session(str(session_id), str(user_id), "dummy_refresh", 3600)
+    access_token = create_access_token(
+        str(user_id), "admin@example.com", str(session_id), settings, timedelta(minutes=15)
+    )
+    auth_headers = {"Authorization": f"Bearer {access_token}"}
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        # 1. List all proposals
+        list_res = await client.get("/api/v1/proposals", headers=auth_headers)
+        assert list_res.status_code == 200
+        list_data = list_res.json()
+        assert list_data["total"] == 3
+        assert len(list_data["proposals"]) == 3
+
+        # Verify redacted preview in summary
+        summary_pending = next(p for p in list_data["proposals"] if p["id"] == str(p_pending.id))
+        assert summary_pending["payload_preview"]["secret_key"] == "[REDACTED]"
+
+        # 2. Filter by status=rejected
+        filtered_res = await client.get("/api/v1/proposals?status=rejected", headers=auth_headers)
+        assert filtered_res.status_code == 200
+        filtered_data = filtered_res.json()
+        assert filtered_data["total"] == 1
+        assert filtered_data["proposals"][0]["id"] == str(p_rejected.id)
+
+        # 3. Get detail of pending proposal
+        detail_res = await client.get(f"/api/v1/proposals/{p_pending.id}", headers=auth_headers)
+        assert detail_res.status_code == 200
+        detail_data = detail_res.json()
+        assert detail_data["status"] == "pending"
+        assert detail_data["payload_preview"]["secret_key"] == "[REDACTED]"
+        assert "audit_logs" in detail_data
+
+        # 4. Get detail of expired pending proposal -> triggers lazy expiration to 'expired'
+        exp_detail_res = await client.get(f"/api/v1/proposals/{p_expired.id}", headers=auth_headers)
+        assert exp_detail_res.status_code == 200
+        exp_detail_data = exp_detail_res.json()
+        assert exp_detail_data["status"] == "expired"
+
+    # Verify DB state of p_expired updated to 'expired'
+    exp_stmt = select(Proposal).where(Proposal.id == p_expired.id)
+    updated_exp = (await async_db.execute(exp_stmt)).scalar_one()
+    assert updated_exp.status == "expired"
+
+
