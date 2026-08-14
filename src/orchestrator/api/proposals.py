@@ -12,15 +12,45 @@ from orchestrator.api.dependencies import get_current_admin_user
 from orchestrator.db.models import User
 from orchestrator.db.session import get_db
 from orchestrator.proposals.schemas import (
+    ProposalApproveRequest,
     ProposalCreateRequest,
     ProposalDetailResponse,
     ProposalListResponse,
+    ProposalRejectRequest,
     ProposalResponse,
 )
 from orchestrator.proposals.service import ProposalService
 
 router = APIRouter(prefix="/api/v1/proposals", tags=["proposals"])
 proposal_service = ProposalService()
+
+
+@router.post(
+    "",
+    response_model=ProposalResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a governed write proposal",
+)
+async def create_proposal(
+    request: Request,
+    admin_user: Annotated[User, Depends(get_current_admin_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_correlation_id: Annotated[str | None, Header(alias="X-Correlation-ID")] = None,
+) -> ProposalResponse:
+    """Create a new pending proposal for LightRAG/Cognee mutation."""
+    data = await request.json()
+    req = ProposalCreateRequest.model_validate(data)
+    actor = f"rest:{admin_user.email}"
+
+    proposal = await proposal_service.create_proposal(
+        db=db,
+        req=req,
+        user=admin_user,
+        actor=actor,
+        correlation_id=x_correlation_id,
+        trace_id=None,
+    )
+    return ProposalResponse.model_validate(proposal)
 
 
 @router.get(
@@ -70,28 +100,76 @@ async def get_proposal_detail(
 
 
 @router.post(
-    "",
+    "/{proposal_id}/approve",
     response_model=ProposalResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create a governed write proposal",
+    summary="Approve a governed proposal",
 )
-async def create_proposal(
+async def approve_proposal(
+    proposal_id: str,
+    admin_user: Annotated[User, Depends(get_current_admin_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    req: ProposalApproveRequest | None = None,
+    x_correlation_id: Annotated[str | None, Header(alias="X-Correlation-ID")] = None,
+) -> ProposalResponse:
+    """Approve a proposal with PostgreSQL row locking and tamper verification."""
+    try:
+        pid = uuid.UUID(proposal_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid proposal UUID format",
+        )
+
+    reason = req.reason if req else None
+    proposal = await proposal_service.approve_proposal(
+        db=db,
+        proposal_id=pid,
+        user=admin_user,
+        reason=reason,
+        correlation_id=x_correlation_id,
+    )
+    return ProposalResponse.model_validate(proposal)
+
+
+@router.post(
+    "/{proposal_id}/reject",
+    response_model=ProposalResponse,
+    summary="Reject a governed proposal",
+)
+async def reject_proposal(
+    proposal_id: str,
     request: Request,
     admin_user: Annotated[User, Depends(get_current_admin_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     x_correlation_id: Annotated[str | None, Header(alias="X-Correlation-ID")] = None,
 ) -> ProposalResponse:
-    """Create a new pending proposal for LightRAG/Cognee mutation."""
-    data = await request.json()
-    req = ProposalCreateRequest.model_validate(data)
-    actor = f"rest:{admin_user.email}"
+    """Reject a proposal with mandatory text reason and PostgreSQL row locking."""
+    try:
+        pid = uuid.UUID(proposal_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid proposal UUID format",
+        )
 
-    proposal = await proposal_service.create_proposal(
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+
+    try:
+        req = ProposalRejectRequest.model_validate(body)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        )
+
+    proposal = await proposal_service.reject_proposal(
         db=db,
-        req=req,
+        proposal_id=pid,
         user=admin_user,
-        actor=actor,
+        reason=req.reason,
         correlation_id=x_correlation_id,
-        trace_id=None,
     )
     return ProposalResponse.model_validate(proposal)

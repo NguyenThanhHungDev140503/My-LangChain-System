@@ -254,3 +254,141 @@ async def test_list_and_get_proposal_detail_rest_api(async_db: AsyncSession):
     assert updated_exp.status == "expired"
 
 
+@pytest.mark.asyncio
+async def test_approve_and_reject_proposal_rest_api(async_db: AsyncSession):
+    """Test POST /api/v1/proposals/{id}/approve and /reject endpoints with row locks, tamper detection, and validation."""
+    settings = Settings(
+        ADMIN_EMAIL="admin@example.com",
+        ADMIN_PASSWORD_HASH=hash_password("admin_password_123"),
+        JWT_SECRET_KEY="test_jwt_secret_key_for_proposals_testing_min_32_bytes",
+        NINE_ROUTER_API_KEY="sk-dummy-key",
+    )
+    app = create_app(settings)
+    fake_redis = FakeRedis()
+    session_store = SessionStore(fake_redis)
+    app.state.session_store = session_store
+
+    async def _override_get_db():
+        yield async_db
+
+    app.dependency_overrides[get_db] = _override_get_db
+
+    # Create admin user
+    user_id = uuid.uuid4()
+    admin_user = User(
+        id=user_id,
+        email="admin@example.com",
+        password_hash=hash_password("admin_password_123"),
+        is_admin=True,
+        is_active=True,
+    )
+    async_db.add(admin_user)
+
+    now = datetime.now(timezone.utc)
+    # Seed 1 valid pending proposal, 1 tampered proposal, 1 expired proposal
+    valid_payload = {"text": "Valid payload content"}
+
+    from orchestrator.proposals.canonical import canonicalize_payload
+    _, valid_hash = canonicalize_payload(valid_payload)
+
+    p_valid = Proposal(
+        id=uuid.uuid4(),
+        action_type="lightrag_text_ingest",
+        payload=valid_payload,
+        payload_hash=valid_hash,
+        reason="Testing valid approval",
+        status="pending",
+        created_by_actor="test:user",
+        created_at=now,
+        expires_at=now + timedelta(hours=24),
+        updated_at=now,
+    )
+    p_tampered = Proposal(
+        id=uuid.uuid4(),
+        action_type="lightrag_text_ingest",
+        payload={"text": "Original payload"},
+        payload_hash="0" * 64, # Bad hash
+        reason="Testing tampered approval",
+        status="pending",
+        created_by_actor="test:user",
+        created_at=now,
+        expires_at=now + timedelta(hours=24),
+        updated_at=now,
+    )
+    p_expired = Proposal(
+        id=uuid.uuid4(),
+        action_type="cognee_memory_ingest",
+        payload={"data": "Expired data"},
+        payload_hash="1" * 64,
+        reason="Testing expired approval",
+        status="pending",
+        created_by_actor="test:user",
+        created_at=now - timedelta(hours=25),
+        expires_at=now - timedelta(hours=1),
+        updated_at=now,
+    )
+    p_to_reject = Proposal(
+        id=uuid.uuid4(),
+        action_type="lightrag_delete",
+        payload={"doc_id": "999"},
+        payload_hash="2" * 64,
+        reason="Testing rejection",
+        status="pending",
+        created_by_actor="test:user",
+        created_at=now,
+        expires_at=now + timedelta(hours=24),
+        updated_at=now,
+    )
+    async_db.add_all([p_valid, p_tampered, p_expired, p_to_reject])
+    await async_db.commit()
+
+    session_id = uuid.uuid4()
+    await session_store.store_refresh_session(str(session_id), str(user_id), "dummy_refresh", 3600)
+    access_token = create_access_token(
+        str(user_id), "admin@example.com", str(session_id), settings, timedelta(minutes=15)
+    )
+    auth_headers = {"Authorization": f"Bearer {access_token}"}
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        # 1. Approve tampered proposal fails 400
+        tamp_res = await client.post(f"/api/v1/proposals/{p_tampered.id}/approve", headers=auth_headers)
+        assert tamp_res.status_code == 400
+        assert "tampered" in tamp_res.json()["detail"]
+
+        # 2. Approve expired proposal fails 400
+        exp_res = await client.post(f"/api/v1/proposals/{p_expired.id}/approve", headers=auth_headers)
+        assert exp_res.status_code == 400
+        assert "expired" in exp_res.json()["detail"]
+
+        # 3. Reject without reason fails 422
+        rej_no_reason = await client.post(f"/api/v1/proposals/{p_to_reject.id}/reject", headers=auth_headers, json={})
+        assert rej_no_reason.status_code == 422
+
+        # 4. Reject with empty string reason fails 422
+        rej_empty_reason = await client.post(f"/api/v1/proposals/{p_to_reject.id}/reject", headers=auth_headers, json={"reason": ""})
+        assert rej_empty_reason.status_code == 422
+
+        # 5. Successfully reject proposal
+        rej_res = await client.post(f"/api/v1/proposals/{p_to_reject.id}/reject", headers=auth_headers, json={"reason": "Not appropriate for memory"})
+        assert rej_res.status_code == 200
+        assert rej_res.json()["status"] == "rejected"
+        assert rej_res.json()["rejection_reason"] == "Not appropriate for memory"
+
+        # 6. Re-rejecting a rejected proposal fails 400
+        re_rej_res = await client.post(f"/api/v1/proposals/{p_to_reject.id}/reject", headers=auth_headers, json={"reason": "Already rejected"})
+        assert re_rej_res.status_code == 400
+
+        # 7. Successfully approve valid proposal
+        app_res = await client.post(f"/api/v1/proposals/{p_valid.id}/approve", headers=auth_headers, json={"reason": "Approved by admin"})
+        assert app_res.status_code == 200
+        assert app_res.json()["status"] == "approved"
+        assert app_res.json()["approved_by_user_id"] == str(user_id)
+
+        # 8. Double-approving an approved proposal fails 400
+        double_app_res = await client.post(f"/api/v1/proposals/{p_valid.id}/approve", headers=auth_headers)
+        assert double_app_res.status_code == 400
+
+
+

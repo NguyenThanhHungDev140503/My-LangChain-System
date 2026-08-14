@@ -6,13 +6,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 import uuid
 
+from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orchestrator.core.redaction import redact
 from orchestrator.db.models import AuditLog, Proposal, User
 from orchestrator.observability.logging import log_event
-from orchestrator.proposals.canonical import canonicalize_payload
+from orchestrator.proposals.canonical import canonicalize_payload, verify_payload_hash
 from orchestrator.proposals.schemas import (
     AuditLogResponse,
     ProposalCreateRequest,
@@ -150,6 +151,178 @@ class ProposalService:
             updated_at=proposal.updated_at,
             audit_logs=audit_log_responses,
         )
+
+    async def approve_proposal(
+        self,
+        db: AsyncSession,
+        proposal_id: uuid.UUID,
+        user: User,
+        reason: str | None = None,
+        correlation_id: str | None = None,
+    ) -> Proposal:
+        """Approve a proposal with row lock, tamper verification, and audit logging."""
+        now = datetime.now(timezone.utc)
+        stmt = select(Proposal).where(Proposal.id == proposal_id).with_for_update()
+        res = await db.execute(stmt)
+        proposal = res.scalar_one_or_none()
+
+        if not proposal:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Proposal '{proposal_id}' not found",
+            )
+
+        if proposal.status == "pending" and proposal.expires_at < now:
+            proposal.status = "expired"
+            audit_log = AuditLog(
+                id=uuid.uuid4(),
+                event_type="proposal_expired",
+                user_id=user.id,
+                correlation_id=correlation_id or proposal.correlation_id,
+                detail={
+                    "proposal_id": str(proposal.id),
+                    "action_type": proposal.action_type,
+                    "reason": "Proposal expired prior to approval attempt",
+                },
+                created_at=now,
+            )
+            db.add(audit_log)
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Proposal '{proposal_id}' has expired",
+            )
+
+        if proposal.status != "pending":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot approve proposal '{proposal_id}' in state '{proposal.status}'",
+            )
+
+        # Hash tamper verification
+        if not verify_payload_hash(proposal.payload, proposal.payload_hash):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Payload SHA-256 hash verification failed: payload has been tampered with",
+            )
+
+        proposal.status = "approved"
+        proposal.approved_by_user_id = user.id
+
+        audit_log = AuditLog(
+            id=uuid.uuid4(),
+            event_type="proposal_approved",
+            user_id=user.id,
+            correlation_id=correlation_id or proposal.correlation_id,
+            detail={
+                "proposal_id": str(proposal.id),
+                "action_type": proposal.action_type,
+                "approved_by_user_id": str(user.id),
+                "reason": reason,
+            },
+            created_at=now,
+        )
+        db.add(audit_log)
+
+        await db.commit()
+        await db.refresh(proposal)
+
+        log_event(
+            "proposal_approved",
+            proposal_id=str(proposal.id),
+            detail={
+                "action_type": proposal.action_type,
+                "approved_by": user.email,
+            },
+        )
+
+        return proposal
+
+    async def reject_proposal(
+        self,
+        db: AsyncSession,
+        proposal_id: uuid.UUID,
+        user: User,
+        reason: str,
+        correlation_id: str | None = None,
+    ) -> Proposal:
+        """Reject a proposal with mandatory reason, row lock, and audit logging."""
+        if not reason or not reason.strip():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Rejection reason is required and cannot be blank",
+            )
+
+        now = datetime.now(timezone.utc)
+        stmt = select(Proposal).where(Proposal.id == proposal_id).with_for_update()
+        res = await db.execute(stmt)
+        proposal = res.scalar_one_or_none()
+
+        if not proposal:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Proposal '{proposal_id}' not found",
+            )
+
+        if proposal.status == "pending" and proposal.expires_at < now:
+            proposal.status = "expired"
+            audit_log = AuditLog(
+                id=uuid.uuid4(),
+                event_type="proposal_expired",
+                user_id=user.id,
+                correlation_id=correlation_id or proposal.correlation_id,
+                detail={
+                    "proposal_id": str(proposal.id),
+                    "action_type": proposal.action_type,
+                    "reason": "Proposal expired prior to rejection attempt",
+                },
+                created_at=now,
+            )
+            db.add(audit_log)
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Proposal '{proposal_id}' has expired",
+            )
+
+        if proposal.status != "pending":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Cannot reject proposal '{proposal_id}' in state '{proposal.status}'",
+            )
+
+        proposal.status = "rejected"
+        proposal.rejection_reason = reason
+
+        audit_log = AuditLog(
+            id=uuid.uuid4(),
+            event_type="proposal_rejected",
+            user_id=user.id,
+            correlation_id=correlation_id or proposal.correlation_id,
+            detail={
+                "proposal_id": str(proposal.id),
+                "action_type": proposal.action_type,
+                "rejected_by_user_id": str(user.id),
+                "reason": reason,
+            },
+            created_at=now,
+        )
+        db.add(audit_log)
+
+        await db.commit()
+        await db.refresh(proposal)
+
+        log_event(
+            "proposal_rejected",
+            proposal_id=str(proposal.id),
+            detail={
+                "action_type": proposal.action_type,
+                "rejected_by": user.email,
+                "reason": reason,
+            },
+        )
+
+        return proposal
 
     async def create_proposal(
         self,
