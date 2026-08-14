@@ -111,7 +111,7 @@ async def test_mcp_unauthenticated_returns_401(mcp_client):
     client, _, _, fake_service = mcp_client
 
     response = await client.post(
-        "/mcp",
+        "/mcp/",
         json={"jsonrpc": "2.0", "method": "initialize", "params": {}, "id": 1},
     )
     assert response.status_code == 401
@@ -134,7 +134,7 @@ async def test_mcp_cookie_only_rejected_401(mcp_client, admin_user):
     client.cookies.set("access_token", token)
 
     response = await client.post(
-        "/mcp",
+        "/mcp/",
         json={"jsonrpc": "2.0", "method": "initialize", "params": {}, "id": 1},
     )
     # MCP MUST reject cookie-only auth to prevent CSRF!
@@ -155,7 +155,7 @@ async def test_mcp_foreign_origin_rejected_403(mcp_client, admin_user):
     )
 
     response = await client.post(
-        "/mcp",
+        "/mcp/",
         json={"jsonrpc": "2.0", "method": "initialize", "params": {}, "id": 1},
         headers={
             "Authorization": f"Bearer {token}",

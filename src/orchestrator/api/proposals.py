@@ -106,6 +106,7 @@ async def get_proposal_detail(
 )
 async def approve_proposal(
     proposal_id: str,
+    request: Request,
     admin_user: Annotated[User, Depends(get_current_admin_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
     req: ProposalApproveRequest | None = None,
@@ -121,7 +122,8 @@ async def approve_proposal(
         )
 
     reason = req.reason if req else None
-    proposal = await proposal_service.approve_proposal(
+    service = getattr(request.app.state, "proposal_service", proposal_service)
+    proposal = await service.approve_proposal(
         db=db,
         proposal_id=pid,
         user=admin_user,
@@ -165,7 +167,8 @@ async def reject_proposal(
             detail=str(exc),
         )
 
-    proposal = await proposal_service.reject_proposal(
+    service = getattr(request.app.state, "proposal_service", proposal_service)
+    proposal = await service.reject_proposal(
         db=db,
         proposal_id=pid,
         user=admin_user,

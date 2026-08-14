@@ -96,10 +96,37 @@ class LightRAGReadAdapter:
                     )
                 )
 
-            evidence = NormalizedEvidence(
+                evidence = NormalizedEvidence(
                 source_system="lightrag",
                 citations=tuple(citations),
             )
             return RetrievalOutcome(evidence=evidence)
         except Exception:
             return RetrievalOutcome(reason="invalid_response")
+
+    async def ingest_text(self, text: str, description: str = "") -> dict[str, Any]:
+        """Ingest text into LightRAG knowledge graph (POST /insert)."""
+        headers = {"x-api-key": self._settings.lightrag_api_key}
+        payload = {"text": text, "description": description}
+        resp = await self._client.post("/insert", json=payload, headers=headers, timeout=15.0)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"LightRAG ingest_text failed with HTTP {resp.status_code}: {resp.text}")
+        return resp.json() if resp.content else {"status": "ok"}
+
+    async def create_relation(self, src_id: str, tgt_id: str, relation_name: str) -> dict[str, Any]:
+        """Create explicit entity relation in LightRAG (POST /graph/entity/relation)."""
+        headers = {"x-api-key": self._settings.lightrag_api_key}
+        payload = {"src_id": src_id, "tgt_id": tgt_id, "relation_name": relation_name}
+        resp = await self._client.post("/graph/entity/relation", json=payload, headers=headers, timeout=15.0)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"LightRAG create_relation failed with HTTP {resp.status_code}: {resp.text}")
+        return resp.json() if resp.content else {"status": "ok"}
+
+    async def delete_document(self, doc_id: str) -> dict[str, Any]:
+        """Delete document from LightRAG (POST /document/delete)."""
+        headers = {"x-api-key": self._settings.lightrag_api_key}
+        payload = {"doc_id": doc_id}
+        resp = await self._client.post("/document/delete", json=payload, headers=headers, timeout=15.0)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"LightRAG delete_document failed with HTTP {resp.status_code}: {resp.text}")
+        return resp.json() if resp.content else {"status": "ok"}

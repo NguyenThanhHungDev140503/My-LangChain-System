@@ -43,7 +43,8 @@ def create_research_mcp_app(fastapi_app: FastAPI) -> Any:
             self.app = app
 
         async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
-            if scope.type != "http":
+            scope_type = scope.get("type") if isinstance(scope, dict) else getattr(scope, "type", None)
+            if scope_type != "http":
                 await self.app(scope, receive, send)
                 return
 

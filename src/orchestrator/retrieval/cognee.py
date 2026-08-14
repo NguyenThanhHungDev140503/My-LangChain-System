@@ -98,10 +98,34 @@ class CogneeReadAdapter:
                     )
                 )
 
-            evidence = NormalizedEvidence(
+                evidence = NormalizedEvidence(
                 source_system="cognee",
                 citations=tuple(citations),
             )
             return RetrievalOutcome(evidence=evidence)
         except Exception:
             return RetrievalOutcome(reason="invalid_response")
+
+    async def add_memory(self, data: str, dataset: str = "default") -> dict[str, Any]:
+        """Add text data into Cognee memory (POST /add & POST /cognify)."""
+        headers = {"x-api-key": self._settings.cognee_api_key}
+        add_payload = {"data": data, "dataset_name": dataset}
+        resp = await self._client.post("/add", json=add_payload, headers=headers, timeout=15.0)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Cognee add_memory failed with HTTP {resp.status_code}: {resp.text}")
+
+        cog_payload = {"dataset_name": dataset}
+        resp_cog = await self._client.post("/cognify", json=cog_payload, headers=headers, timeout=15.0)
+        if resp_cog.status_code >= 400:
+            raise RuntimeError(f"Cognee cognify failed with HTTP {resp_cog.status_code}: {resp_cog.text}")
+
+        return {"status": "ok", "dataset": dataset}
+
+    async def delete_dataset(self, dataset_name: str) -> dict[str, Any]:
+        """Delete dataset/memory from Cognee (POST /delete)."""
+        headers = {"x-api-key": self._settings.cognee_api_key}
+        payload = {"dataset_name": dataset_name}
+        resp = await self._client.post("/delete", json=payload, headers=headers, timeout=15.0)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"Cognee delete_dataset failed with HTTP {resp.status_code}: {resp.text}")
+        return resp.json() if resp.content else {"status": "ok"}

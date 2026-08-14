@@ -16,6 +16,8 @@ import httpx
 from orchestrator.api.health import router as health_router
 from orchestrator.api.model_probe import router as model_probe_router
 from orchestrator.api.proposals import router as proposals_router
+from orchestrator.proposals.executor import ProposalExecutor
+from orchestrator.proposals.service import proposal_service
 from orchestrator.api.protected import router as protected_router
 from orchestrator.api.research import router as research_router
 from orchestrator.mcp.research import create_research_mcp_app
@@ -77,6 +79,14 @@ async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
         model_adapter=app.state.adapter,
         tracing_manager=app.state.tracing,
     )
+    proposal_executor = ProposalExecutor(
+        lightrag_adapter=lightrag_adapter,
+        cognee_adapter=cognee_adapter,
+    )
+    proposal_service.executor = proposal_executor
+    app.state.proposal_executor = proposal_executor
+    app.state.proposal_service = proposal_service
+
     app.state.ready = True
 
     # Run admin bootstrapper on empty DB if configured

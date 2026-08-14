@@ -14,6 +14,7 @@ from orchestrator.core.redaction import redact
 from orchestrator.db.models import AuditLog, Proposal, User
 from orchestrator.observability.logging import log_event
 from orchestrator.proposals.canonical import canonicalize_payload, verify_payload_hash
+from orchestrator.proposals.executor import ProposalExecutor
 from orchestrator.proposals.schemas import (
     AuditLogResponse,
     ProposalCreateRequest,
@@ -25,6 +26,9 @@ from orchestrator.proposals.schemas import (
 
 class ProposalService:
     """Service encapsulating proposal lifecycle management."""
+
+    def __init__(self, executor: ProposalExecutor | None = None) -> None:
+        self.executor = executor
 
     async def list_proposals(
         self,
@@ -87,7 +91,11 @@ class ProposalService:
         now = datetime.now(timezone.utc)
 
         # Check lazy 24h expiry
-        if proposal.status == "pending" and proposal.expires_at < now:
+        exp_time = proposal.expires_at
+        if exp_time.tzinfo is None:
+            exp_time = exp_time.replace(tzinfo=timezone.utc)
+
+        if proposal.status == "pending" and exp_time < now:
             proposal.status = "expired"
 
             audit_log = AuditLog(
@@ -172,7 +180,11 @@ class ProposalService:
                 detail=f"Proposal '{proposal_id}' not found",
             )
 
-        if proposal.status == "pending" and proposal.expires_at < now:
+        exp_time = proposal.expires_at
+        if exp_time.tzinfo is None:
+            exp_time = exp_time.replace(tzinfo=timezone.utc)
+
+        if proposal.status == "pending" and exp_time < now:
             proposal.status = "expired"
             audit_log = AuditLog(
                 id=uuid.uuid4(),
@@ -224,8 +236,69 @@ class ProposalService:
         )
         db.add(audit_log)
 
-        await db.commit()
-        await db.refresh(proposal)
+        # Synchronously execute downstream mutation if executor is provided
+        if self.executor:
+            try:
+                exec_result = await self.executor.execute(proposal)
+                proposal.status = "executed"
+                proposal.execution_result = exec_result
+
+                exec_audit = AuditLog(
+                    id=uuid.uuid4(),
+                    event_type="proposal_executed",
+                    user_id=user.id,
+                    correlation_id=correlation_id or proposal.correlation_id,
+                    detail={
+                        "proposal_id": str(proposal.id),
+                        "action_type": proposal.action_type,
+                        "result": redact(exec_result),
+                    },
+                    created_at=datetime.now(timezone.utc),
+                )
+                db.add(exec_audit)
+
+                await db.commit()
+                await db.refresh(proposal)
+
+                log_event(
+                    "proposal_executed",
+                    proposal_id=str(proposal.id),
+                    detail={"action_type": proposal.action_type},
+                )
+            except Exception as exc:
+                proposal.status = "failed"
+                proposal.error_detail = str(exc)
+
+                fail_audit = AuditLog(
+                    id=uuid.uuid4(),
+                    event_type="proposal_failed",
+                    user_id=user.id,
+                    correlation_id=correlation_id or proposal.correlation_id,
+                    detail={
+                        "proposal_id": str(proposal.id),
+                        "action_type": proposal.action_type,
+                        "error": str(exc),
+                    },
+                    created_at=datetime.now(timezone.utc),
+                )
+                db.add(fail_audit)
+
+                await db.commit()
+                await db.refresh(proposal)
+
+                log_event(
+                    "proposal_failed",
+                    proposal_id=str(proposal.id),
+                    detail={"action_type": proposal.action_type, "error": str(exc)},
+                )
+
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Proposal execution failed: {exc}",
+                )
+        else:
+            await db.commit()
+            await db.refresh(proposal)
 
         log_event(
             "proposal_approved",
@@ -264,7 +337,11 @@ class ProposalService:
                 detail=f"Proposal '{proposal_id}' not found",
             )
 
-        if proposal.status == "pending" and proposal.expires_at < now:
+        exp_time = proposal.expires_at
+        if exp_time.tzinfo is None:
+            exp_time = exp_time.replace(tzinfo=timezone.utc)
+
+        if proposal.status == "pending" and exp_time < now:
             proposal.status = "expired"
             audit_log = AuditLog(
                 id=uuid.uuid4(),
@@ -389,3 +466,6 @@ class ProposalService:
         )
 
         return proposal
+
+
+proposal_service = ProposalService()
