@@ -1,4 +1,4 @@
-"""Pydantic schemas for Proposal API and MCP requests/responses."""
+"""Pydantic schemas for governed proposals."""
 
 from __future__ import annotations
 
@@ -8,52 +8,66 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-ALLOWLISTED_ACTION_TYPES: frozenset[str] = frozenset(
-    {
-        "lightrag_text_ingest",
-        "cognee_memory_ingest",
-        "lightrag_graph_entity_relation",
-        "lightrag_delete",
-        "cognee_delete",
-    }
-)
+ALLOWLISTED_ACTION_TYPES = {
+    "lightrag_text_ingest",
+    "cognee_memory_ingest",
+    "lightrag_graph_entity_relation",
+    "lightrag_delete",
+    "cognee_delete",
+}
 
 
 class ProposalCreateRequest(BaseModel):
-    """Schema for submitting a write proposal."""
+    """Schema for creating a new memory/knowledge write proposal."""
 
     action_type: str = Field(
         ...,
-        description="Allowlisted mutation action type",
+        description="Type of mutation (must be in allowlist)",
         examples=["lightrag_text_ingest"],
     )
     payload: dict[str, Any] = Field(
-        ...,
-        description="Mutation payload details",
+        ..., description="Raw mutation payload parameters"
     )
     reason: str = Field(
         ...,
         min_length=1,
-        description="Justification for why this mutation should occur",
+        description="Justification/reason for why this write proposal is being made",
     )
     evidence: dict[str, Any] = Field(
         default_factory=dict,
-        description="Supporting evidence excerpts, URLs, or metadata",
+        description="Metadata or citation evidence backing this proposal",
     )
 
     @field_validator("action_type")
     @classmethod
     def validate_action_type(cls, value: str) -> str:
         if value not in ALLOWLISTED_ACTION_TYPES:
-            allowed = ", ".join(sorted(ALLOWLISTED_ACTION_TYPES))
             raise ValueError(
-                f"Action type '{value}' is not allowlisted. Allowed action types: {allowed}"
+                f"Action type '{value}' is not allowlisted. Must be one of: {sorted(ALLOWLISTED_ACTION_TYPES)}"
             )
         return value
 
 
+class ProposalApproveRequest(BaseModel):
+    """Optional schema for proposal approval."""
+
+    reason: str | None = Field(
+        default=None, description="Optional text comment for approval"
+    )
+
+
+class ProposalRejectRequest(BaseModel):
+    """Schema for proposal rejection."""
+
+    reason: str = Field(
+        ..., min_length=1, description="Mandatory text reason for rejecting proposal"
+    )
+
+
 class ProposalResponse(BaseModel):
-    """Detailed schema for proposal responses."""
+    """Full detail response schema for a proposal."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     action_type: str
@@ -74,19 +88,18 @@ class ProposalResponse(BaseModel):
     expires_at: datetime
     updated_at: datetime
 
-    model_config = ConfigDict(from_attributes=True)
-
 
 class ProposalSummaryResponse(BaseModel):
-    """Summary schema for proposal listings."""
+    """Summary response schema for listing proposals with redacted payload preview."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
     action_type: str
+    payload_preview: dict[str, Any]
     payload_hash: str
     reason: str
     status: str
     created_by_actor: str
     created_at: datetime
     expires_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)

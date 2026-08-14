@@ -1,1 +1,1 @@
-"""Proposal package for governed write workflow."""
+"""Proposals package for governed memory & knowledge mutations."""

@@ -57,6 +57,12 @@ class User(Base):
     audit_logs: Mapped[list[AuditLog]] = relationship(
         "AuditLog", back_populates="user"
     )
+    proposals_created: Mapped[list[Proposal]] = relationship(
+        "Proposal", foreign_keys="Proposal.created_by_user_id", back_populates="created_by_user"
+    )
+    proposals_approved: Mapped[list[Proposal]] = relationship(
+        "Proposal", foreign_keys="Proposal.approved_by_user_id", back_populates="approved_by_user"
+    )
     created_proposals: Mapped[list[Proposal]] = relationship(
         "Proposal",
         foreign_keys="Proposal.created_by_user_id",
