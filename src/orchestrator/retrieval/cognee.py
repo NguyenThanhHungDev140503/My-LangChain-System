@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from orchestrator.config import Settings
+from orchestrator.core.errors import DownstreamRejectedError, ExecutionUncertainError
 from orchestrator.research.contracts import (
     ResearchRequest,
     RetrievalOutcome,
@@ -98,7 +99,7 @@ class CogneeReadAdapter:
                     )
                 )
 
-                evidence = NormalizedEvidence(
+            evidence = NormalizedEvidence(
                 source_system="cognee",
                 citations=tuple(citations),
             )
@@ -110,14 +111,24 @@ class CogneeReadAdapter:
         """Add text data into Cognee memory (POST /add & POST /cognify)."""
         headers = {"x-api-key": self._settings.cognee_api_key}
         add_payload = {"data": data, "dataset_name": dataset}
-        resp = await self._client.post("/add", json=add_payload, headers=headers, timeout=15.0)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Cognee add_memory failed with HTTP {resp.status_code}: {resp.text}")
+        try:
+            resp = await self._client.post("/add", json=add_payload, headers=headers, timeout=15.0)
+        except (httpx.TimeoutException, httpx.RequestError) as exc:
+            raise ExecutionUncertainError("Cognee add outcome is uncertain") from exc
+        if resp.status_code >= 500:
+            raise ExecutionUncertainError("Cognee add outcome is uncertain")
+        if not 200 <= resp.status_code < 300:
+            raise DownstreamRejectedError(f"Cognee add rejected with HTTP {resp.status_code}")
 
         cog_payload = {"dataset_name": dataset}
-        resp_cog = await self._client.post("/cognify", json=cog_payload, headers=headers, timeout=15.0)
-        if resp_cog.status_code >= 400:
-            raise RuntimeError(f"Cognee cognify failed with HTTP {resp_cog.status_code}: {resp_cog.text}")
+        try:
+            resp_cog = await self._client.post("/cognify", json=cog_payload, headers=headers, timeout=15.0)
+        except (httpx.TimeoutException, httpx.RequestError) as exc:
+            raise ExecutionUncertainError("Cognee cognify outcome is uncertain") from exc
+        if resp_cog.status_code >= 500:
+            raise ExecutionUncertainError("Cognee cognify outcome is uncertain")
+        if not 200 <= resp_cog.status_code < 300:
+            raise DownstreamRejectedError(f"Cognee cognify rejected with HTTP {resp_cog.status_code}")
 
         return {"status": "ok", "dataset": dataset}
 
@@ -125,7 +136,12 @@ class CogneeReadAdapter:
         """Delete dataset/memory from Cognee (POST /delete)."""
         headers = {"x-api-key": self._settings.cognee_api_key}
         payload = {"dataset_name": dataset_name}
-        resp = await self._client.post("/delete", json=payload, headers=headers, timeout=15.0)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Cognee delete_dataset failed with HTTP {resp.status_code}: {resp.text}")
+        try:
+            resp = await self._client.post("/delete", json=payload, headers=headers, timeout=15.0)
+        except (httpx.TimeoutException, httpx.RequestError) as exc:
+            raise ExecutionUncertainError("Cognee deletion outcome is uncertain") from exc
+        if resp.status_code >= 500:
+            raise ExecutionUncertainError("Cognee deletion outcome is uncertain")
+        if not 200 <= resp.status_code < 300:
+            raise DownstreamRejectedError(f"Cognee deletion rejected with HTTP {resp.status_code}")
         return resp.json() if resp.content else {"status": "ok"}

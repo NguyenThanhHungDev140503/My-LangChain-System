@@ -11,6 +11,11 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orchestrator.core.redaction import redact
+from orchestrator.core.errors import (
+    DownstreamRejectedError,
+    ExecutionUncertainError,
+    InvalidProposalPayloadError,
+)
 from orchestrator.db.models import AuditLog, Proposal, User
 from orchestrator.observability.logging import log_event
 from orchestrator.proposals.canonical import canonicalize_payload, verify_payload_hash
@@ -126,7 +131,7 @@ class ProposalService:
         audit_stmt = (
             select(AuditLog)
             .where(
-                AuditLog.detail["proposal_id"].as_string() == str(proposal.id)
+                AuditLog.detail["proposal_id"].as_string() == str(proposal.id) if hasattr(AuditLog.detail["proposal_id"], "as_string") else func.json_extract_path_text(AuditLog.detail, "proposal_id") == str(proposal.id)
             )
             .order_by(AuditLog.created_at.asc())
         )
@@ -218,8 +223,11 @@ class ProposalService:
                 detail="Payload SHA-256 hash verification failed: payload has been tampered with",
             )
 
-        proposal.status = "approved"
+        proposal.status = "executing" if self.executor else "approved"
         proposal.approved_by_user_id = user.id
+        if self.executor:
+            proposal.execution_key = str(uuid.uuid4())
+            proposal.execution_started_at = now
 
         audit_log = AuditLog(
             id=uuid.uuid4(),
@@ -238,6 +246,8 @@ class ProposalService:
 
         # Synchronously execute downstream mutation if executor is provided
         if self.executor:
+            await db.commit()
+            await db.refresh(proposal)
             try:
                 exec_result = await self.executor.execute(proposal)
                 proposal.status = "executed"
@@ -265,7 +275,7 @@ class ProposalService:
                     proposal_id=str(proposal.id),
                     detail={"action_type": proposal.action_type},
                 )
-            except Exception as exc:
+            except (DownstreamRejectedError, InvalidProposalPayloadError) as exc:
                 proposal.status = "failed"
                 proposal.error_detail = str(exc)
 
@@ -292,10 +302,33 @@ class ProposalService:
                     detail={"action_type": proposal.action_type, "error": str(exc)},
                 )
 
-                raise HTTPException(
-                    status_code=status.HTTP_502_BAD_GATEWAY,
-                    detail=f"Proposal execution failed: {exc}",
+                public_detail = (
+                    "Proposal payload is invalid"
+                    if isinstance(exc, InvalidProposalPayloadError)
+                    else "Proposal execution rejected by downstream service"
                 )
+                raise HTTPException(
+                    status_code=(status.HTTP_400_BAD_REQUEST if isinstance(exc, InvalidProposalPayloadError) else status.HTTP_502_BAD_GATEWAY),
+                    detail=public_detail,
+                )
+            except ExecutionUncertainError as exc:
+                proposal.status = "execution_uncertain"
+                proposal.error_detail = str(exc)
+                db.add(AuditLog(
+                    id=uuid.uuid4(), event_type="proposal_execution_uncertain", user_id=user.id,
+                    correlation_id=correlation_id or proposal.correlation_id,
+                    detail={"proposal_id": str(proposal.id), "action_type": proposal.action_type, "error": str(exc)},
+                    created_at=datetime.now(timezone.utc),
+                ))
+                await db.commit()
+                await db.refresh(proposal)
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Proposal execution outcome is uncertain")
+            except Exception as exc:
+                proposal.status = "execution_uncertain"
+                proposal.error_detail = f"Unexpected execution failure: {type(exc).__name__}"
+                await db.commit()
+                await db.refresh(proposal)
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Proposal execution outcome is uncertain")
         else:
             await db.commit()
             await db.refresh(proposal)

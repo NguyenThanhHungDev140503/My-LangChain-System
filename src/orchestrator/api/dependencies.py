@@ -66,22 +66,25 @@ async def _validate_token(
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
-    if db is not None:
-        try:
-            user_uuid = uuid.UUID(str(user_id))
-        except ValueError:
-            user_uuid = user_id
+    if db is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authentication service unavailable")
 
-        stmt = select(User).where(User.id == user_uuid)
-        try:
-            result = await db.execute(stmt)
-            user = result.scalar_one_or_none()
-            if user and user.is_active and user.is_admin:
-                return user
-        except Exception:
-            pass
+    try:
+        user_uuid = uuid.UUID(str(user_id))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token claims")
 
-    return User(id=uuid.UUID(str(user_id)) if isinstance(user_id, str) and len(user_id) == 36 else uuid.uuid4(), email=payload.get("email", ""), is_admin=True, is_active=True)
+    try:
+        result = await db.execute(select(User).where(User.id == user_uuid))
+        user = result.scalar_one_or_none()
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authentication service unavailable")
+
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is unavailable")
+    if not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access is required")
+    return user
 
 
 async def get_current_admin_user(

@@ -70,7 +70,7 @@ async def test_create_proposal_mcp_tool(async_db: AsyncSession):
     service = ProposalService()
     req = ProposalCreateRequest(
         action_type="cognee_memory_ingest",
-        payload={"data": "Memory snippet"},
+        payload={"data": "Memory snippet", "dataset": "main_dataset"},
         reason="MCP agent memory storage proposal",
     )
 

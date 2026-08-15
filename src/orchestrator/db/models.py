@@ -163,6 +163,8 @@ class Proposal(Base):
 
     execution_result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    execution_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    execution_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     correlation_id: Mapped[str | None] = mapped_column(
         String(128), nullable=True, index=True

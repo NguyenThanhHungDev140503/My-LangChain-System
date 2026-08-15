@@ -6,6 +6,7 @@ from typing import Annotated
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orchestrator.api.dependencies import get_current_admin_user
@@ -39,7 +40,10 @@ async def create_proposal(
 ) -> ProposalResponse:
     """Create a new pending proposal for LightRAG/Cognee mutation."""
     data = await request.json()
-    req = ProposalCreateRequest.model_validate(data)
+    try:
+        req = ProposalCreateRequest.model_validate(data)
+    except ValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=exc.errors())
     actor = f"rest:{admin_user.email}"
 
     proposal = await proposal_service.create_proposal(

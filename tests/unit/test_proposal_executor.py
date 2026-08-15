@@ -2,10 +2,12 @@
 
 import pytest
 import httpx
+from types import SimpleNamespace
 
 from orchestrator.config import Settings
 from orchestrator.retrieval.lightrag import LightRAGReadAdapter
 from orchestrator.retrieval.cognee import CogneeReadAdapter
+from orchestrator.proposals.executor import ProposalExecutor
 
 
 @pytest.fixture
@@ -67,3 +69,30 @@ async def test_cognee_write_methods(test_settings):
 
         res_del = await adapter.delete_dataset("custom_ds")
         assert res_del["status"] == "dataset_deleted"
+
+
+@pytest.mark.asyncio
+async def test_executor_revalidates_persisted_payload_before_dispatch(test_settings):
+    class FailingAdapter:
+        async def delete_document(self, doc_id):
+            raise AssertionError("invalid payload reached downstream")
+
+    executor = ProposalExecutor(FailingAdapter(), FailingAdapter())
+    proposal = SimpleNamespace(action_type="lightrag_delete", payload={"doc_id": ""})
+
+    with pytest.raises(ValueError, match="Invalid proposal payload"):
+        await executor.execute(proposal)
+
+
+@pytest.mark.asyncio
+async def test_lightrag_write_error_does_not_include_upstream_body(test_settings):
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, text="Authorization: bearer super-secret upstream payload")
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://lightrag.local"
+    ) as client:
+        adapter = LightRAGReadAdapter(client, test_settings)
+        with pytest.raises(Exception) as exc_info:
+            await adapter.ingest_text("safe text")
+        assert "super-secret" not in str(exc_info.value)

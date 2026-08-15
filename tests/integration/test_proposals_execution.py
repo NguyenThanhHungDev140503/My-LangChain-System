@@ -21,6 +21,37 @@ from orchestrator.retrieval.cognee import CogneeReadAdapter
 from orchestrator.retrieval.lightrag import LightRAGReadAdapter
 
 
+@pytest.mark.asyncio
+async def test_lifespan_uses_service_specific_http_clients(monkeypatch):
+    settings = Settings(
+        lightrag_base_url="http://lightrag.test:8020",
+        cognee_base_url="http://cognee.test:8000",
+        secret_key="test_jwt_secret_key_for_proposals_testing_min_32_bytes",
+        nine_router_api_key="sk-dummy-key",
+    )
+
+    class SessionMaker:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *args):
+            return False
+
+    async def no_bootstrap(db, settings):
+        return None
+
+    monkeypatch.setattr("orchestrator.main.get_sessionmaker", lambda settings: SessionMaker())
+    monkeypatch.setattr("orchestrator.main.bootstrap_admin", no_bootstrap)
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        assert str(app.state.lightrag_client.base_url) == "http://lightrag.test:8020/"
+        assert str(app.state.cognee_client.base_url) == "http://cognee.test:8000/"
+
+
 class FakeRedis:
     def __init__(self):
         self.store = {}
@@ -145,7 +176,7 @@ async def test_proposal_execution_failure(async_db: AsyncSession, monkeypatch):
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(500, text="Internal server error downstream")
+        return httpx.Response(400, text="Internal server error downstream")
 
     mock_client = httpx.AsyncClient(transport=httpx.MockTransport(handler), base_url="http://lightrag.local")
     lightrag_adapter = LightRAGReadAdapter(mock_client, settings)
@@ -211,7 +242,8 @@ async def test_proposal_execution_failure(async_db: AsyncSession, monkeypatch):
         )
         assert detail_res.status_code == 200
         assert detail_res.json()["status"] == "failed"
-        assert "Internal server error" in detail_res.json()["error_detail"]
+        assert "Internal server error downstream" not in detail_res.json()["error_detail"]
+        assert detail_res.json()["error_detail"] == "LightRAG ingest_text rejected with HTTP 400"
 
         # Re-attempting approval on failed proposal returns HTTP 400
         reapprove_res = await client.post(
@@ -219,3 +251,46 @@ async def test_proposal_execution_failure(async_db: AsyncSession, monkeypatch):
             headers=auth_headers,
         )
         assert reapprove_res.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_proposal_execution_request_failure_is_uncertain(async_db: AsyncSession):
+    settings = Settings(
+        JWT_SECRET_KEY="test_jwt_secret_key_for_proposals_testing_min_32_bytes",
+        NINE_ROUTER_API_KEY="sk-dummy-key",
+    )
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("network detail with secret", request=request)
+
+    mock_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://lightrag.local"
+    )
+    executor = ProposalExecutor(
+        LightRAGReadAdapter(mock_client, settings), CogneeReadAdapter(mock_client, settings)
+    )
+    ps = ProposalService(executor=executor)
+    user = User(
+        id=uuid.uuid4(), email="admin@example.com", password_hash="x", is_admin=True, is_active=True
+    )
+    async_db.add(user)
+    await async_db.commit()
+
+    from orchestrator.proposals.schemas import ProposalCreateRequest
+
+    proposal = await ps.create_proposal(
+        async_db,
+        ProposalCreateRequest(
+            action_type="lightrag_text_ingest", payload={"text": "uncertain"}, reason="test"
+        ),
+        user,
+        "test",
+    )
+
+    with pytest.raises(Exception):
+        await ps.approve_proposal(async_db, proposal.id, user)
+
+    await async_db.refresh(proposal)
+    assert proposal.status == "execution_uncertain"
+    assert proposal.execution_key
+    assert "network detail" not in (proposal.error_detail or "")

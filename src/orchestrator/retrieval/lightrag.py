@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from orchestrator.config import Settings
+from orchestrator.core.errors import DownstreamRejectedError, ExecutionUncertainError
 from orchestrator.research.contracts import (
     ResearchRequest,
     RetrievalOutcome,
@@ -96,7 +97,7 @@ class LightRAGReadAdapter:
                     )
                 )
 
-                evidence = NormalizedEvidence(
+            evidence = NormalizedEvidence(
                 source_system="lightrag",
                 citations=tuple(citations),
             )
@@ -108,25 +109,40 @@ class LightRAGReadAdapter:
         """Ingest text into LightRAG knowledge graph (POST /insert)."""
         headers = {"x-api-key": self._settings.lightrag_api_key}
         payload = {"text": text, "description": description}
-        resp = await self._client.post("/insert", json=payload, headers=headers, timeout=15.0)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"LightRAG ingest_text failed with HTTP {resp.status_code}: {resp.text}")
+        try:
+            resp = await self._client.post("/insert", json=payload, headers=headers, timeout=15.0)
+        except (httpx.TimeoutException, httpx.RequestError) as exc:
+            raise ExecutionUncertainError("LightRAG ingest outcome is uncertain") from exc
+        if resp.status_code >= 500:
+            raise ExecutionUncertainError("LightRAG ingest outcome is uncertain")
+        if not 200 <= resp.status_code < 300:
+            raise DownstreamRejectedError(f"LightRAG ingest_text rejected with HTTP {resp.status_code}")
         return resp.json() if resp.content else {"status": "ok"}
 
     async def create_relation(self, src_id: str, tgt_id: str, relation_name: str) -> dict[str, Any]:
         """Create explicit entity relation in LightRAG (POST /graph/entity/relation)."""
         headers = {"x-api-key": self._settings.lightrag_api_key}
         payload = {"src_id": src_id, "tgt_id": tgt_id, "relation_name": relation_name}
-        resp = await self._client.post("/graph/entity/relation", json=payload, headers=headers, timeout=15.0)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"LightRAG create_relation failed with HTTP {resp.status_code}: {resp.text}")
+        try:
+            resp = await self._client.post("/graph/entity/relation", json=payload, headers=headers, timeout=15.0)
+        except (httpx.TimeoutException, httpx.RequestError) as exc:
+            raise ExecutionUncertainError("LightRAG relation outcome is uncertain") from exc
+        if resp.status_code >= 500:
+            raise ExecutionUncertainError("LightRAG relation outcome is uncertain")
+        if not 200 <= resp.status_code < 300:
+            raise DownstreamRejectedError(f"LightRAG relation rejected with HTTP {resp.status_code}")
         return resp.json() if resp.content else {"status": "ok"}
 
     async def delete_document(self, doc_id: str) -> dict[str, Any]:
         """Delete document from LightRAG (POST /document/delete)."""
         headers = {"x-api-key": self._settings.lightrag_api_key}
         payload = {"doc_id": doc_id}
-        resp = await self._client.post("/document/delete", json=payload, headers=headers, timeout=15.0)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"LightRAG delete_document failed with HTTP {resp.status_code}: {resp.text}")
+        try:
+            resp = await self._client.post("/document/delete", json=payload, headers=headers, timeout=15.0)
+        except (httpx.TimeoutException, httpx.RequestError) as exc:
+            raise ExecutionUncertainError("LightRAG deletion outcome is uncertain") from exc
+        if resp.status_code >= 500:
+            raise ExecutionUncertainError("LightRAG deletion outcome is uncertain")
+        if not 200 <= resp.status_code < 300:
+            raise DownstreamRejectedError(f"LightRAG deletion rejected with HTTP {resp.status_code}")
         return resp.json() if resp.content else {"status": "ok"}

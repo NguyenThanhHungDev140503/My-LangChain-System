@@ -49,3 +49,15 @@ class RequestTimeoutError(OrchestratorError):
     def __init__(self, *, timeout_seconds: float) -> None:
         self.timeout_seconds = timeout_seconds
         super().__init__(f"request exceeded {timeout_seconds}s timeout")
+
+
+class DownstreamRejectedError(OrchestratorError):
+    """Downstream rejected mutation before accepting it."""
+
+
+class ExecutionUncertainError(OrchestratorError):
+    """Request outcome is unknown after dispatch began."""
+
+
+class InvalidProposalPayloadError(OrchestratorError, ValueError):
+    """Persisted proposal payload failed action-specific validation."""

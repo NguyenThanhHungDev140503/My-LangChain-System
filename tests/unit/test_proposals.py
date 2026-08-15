@@ -47,3 +47,33 @@ def test_proposal_create_request_allowlist_validation():
             reason="Testing failure",
         )
     assert "not allowlisted" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("action_type", "payload"),
+    [
+        ("lightrag_text_ingest", {"text": ""}),
+        ("lightrag_text_ingest", {"text": "ok", "unexpected": True}),
+        ("cognee_memory_ingest", {"data": "memory"}),
+        ("cognee_memory_ingest", {"data": "memory", "dataset": "   "}),
+        ("lightrag_graph_entity_relation", {"src_id": "a", "tgt_id": "b"}),
+        ("lightrag_delete", {"doc_id": ""}),
+        ("cognee_delete", {}),
+    ],
+)
+def test_action_payload_requires_strict_nonblank_fields(action_type, payload):
+    with pytest.raises(ValidationError):
+        ProposalCreateRequest(
+            action_type=action_type,
+            payload=payload,
+            reason="security regression",
+        )
+
+
+def test_action_payload_rejects_oversized_text():
+    with pytest.raises(ValidationError):
+        ProposalCreateRequest(
+            action_type="lightrag_text_ingest",
+            payload={"text": "x" * 100_001},
+            reason="security regression",
+        )

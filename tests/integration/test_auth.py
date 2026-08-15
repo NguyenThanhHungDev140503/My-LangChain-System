@@ -13,6 +13,7 @@ from orchestrator.core.session_store import SessionStore
 from orchestrator.db.models import Base, User
 from orchestrator.db.session import get_db
 from orchestrator.main import create_app
+from orchestrator.api.dependencies import get_db
 
 
 class FakeRedis:
@@ -219,3 +220,52 @@ async def test_protected_route_allows_valid_access_cookie(async_client, admin_us
     response = await client.get("/api/v1/protected/me")
     assert response.status_code == 200
     assert response.json()["user_id"] == admin_user
+
+
+@pytest.mark.asyncio
+async def test_protected_route_fails_closed_when_database_lookup_fails(async_client, admin_user):
+    client, session_store, settings = async_client
+    session_id = "db-failure-session"
+    await session_store.store_refresh_session(session_id, admin_user, "valid-refresh-token", 3600)
+    token = create_access_token(admin_user, "admin@test.com", session_id, settings)
+
+    class FailingSession:
+        async def execute(self, statement):
+            raise RuntimeError("database unavailable")
+
+    async def failing_db():
+        yield FailingSession()
+
+    app = client._transport.app
+    app.dependency_overrides[get_db] = failing_db
+    response = await client.get(
+        "/api/v1/protected/me", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_protected_route_rejects_inactive_and_non_admin_users(async_client, test_db):
+    client, session_store, settings = async_client
+    inactive_id = uuid.uuid4()
+    non_admin_id = uuid.uuid4()
+    async with test_db() as session:
+        session.add_all(
+            [
+                User(id=inactive_id, email="inactive@test.com", password_hash="x", is_active=False, is_admin=True),
+                User(id=non_admin_id, email="user@test.com", password_hash="x", is_active=True, is_admin=False),
+            ]
+        )
+        await session.commit()
+
+    for user_id, email, expected_status in (
+        (inactive_id, "inactive@test.com", 401),
+        (non_admin_id, "user@test.com", 403),
+    ):
+        session_id = f"session-{user_id}"
+        await session_store.store_refresh_session(session_id, str(user_id), "refresh", 3600)
+        token = create_access_token(str(user_id), email, session_id, settings)
+        response = await client.get(
+            "/api/v1/protected/me", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == expected_status

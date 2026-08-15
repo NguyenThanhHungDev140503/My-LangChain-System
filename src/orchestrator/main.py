@@ -64,11 +64,13 @@ async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
     app.state.tracing = TracingManager.from_settings(settings)
 
     # Wire HTTP client, retrieval adapters, limiter, and ResearchService
-    http_client = httpx.AsyncClient(base_url=str(settings.lightrag_base_url))
-    app.state.http_client = http_client
+    lightrag_client = httpx.AsyncClient(base_url=str(settings.lightrag_base_url))
+    cognee_client = httpx.AsyncClient(base_url=str(settings.cognee_base_url))
+    app.state.lightrag_client = lightrag_client
+    app.state.cognee_client = cognee_client
 
-    lightrag_adapter = LightRAGReadAdapter(client=http_client, settings=settings)
-    cognee_adapter = CogneeReadAdapter(client=http_client, settings=settings)
+    lightrag_adapter = LightRAGReadAdapter(client=lightrag_client, settings=settings)
+    cognee_adapter = CogneeReadAdapter(client=cognee_client, settings=settings)
     limiter = build_concurrency_limiter(settings)
 
     app.state.research_service = ResearchService(
@@ -105,9 +107,11 @@ async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
         yield
     finally:
         app.state.ready = False
-        if hasattr(app.state, "http_client") and app.state.http_client:
-            await app.state.http_client.aclose()
-            app.state.http_client = None
+        for client_name in ("lightrag_client", "cognee_client"):
+            client = getattr(app.state, client_name, None)
+            if client:
+                await client.aclose()
+                setattr(app.state, client_name, None)
         app.state.research_service = None
         app.state.adapter = None
         app.state.tracing = None
@@ -149,7 +153,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise
         finally:
             clear_request_context(token)
-        response.headers["X-Request-ID"] = request_id
+        if "X-Request-ID" not in response.headers:
+            response.headers["X-Request-ID"] = request_id
         log_event(
             "request.end",
             detail={
