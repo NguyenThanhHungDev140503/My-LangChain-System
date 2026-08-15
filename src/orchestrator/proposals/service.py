@@ -139,24 +139,32 @@ class ProposalService:
         audit_logs = audit_res.scalars().all()
 
         audit_log_responses = [
-            AuditLogResponse.model_validate(log) for log in audit_logs
+            AuditLogResponse(
+                id=log.id,
+                event_type=log.event_type,
+                user_id=log.user_id,
+                correlation_id=log.correlation_id,
+                detail=redact(log.detail),
+                created_at=log.created_at,
+            )
+            for log in audit_logs
         ]
 
         return ProposalDetailResponse(
             id=proposal.id,
             action_type=proposal.action_type,
-            payload=proposal.payload,
+            payload=redact(proposal.payload),
             payload_preview=redact(proposal.payload),
             payload_hash=proposal.payload_hash,
             reason=proposal.reason,
-            evidence=proposal.evidence,
+            evidence=redact(proposal.evidence),
             status=proposal.status,
             created_by_user_id=proposal.created_by_user_id,
             created_by_actor=proposal.created_by_actor,
             approved_by_user_id=proposal.approved_by_user_id,
             rejection_reason=proposal.rejection_reason,
-            execution_result=proposal.execution_result,
-            error_detail=proposal.error_detail,
+            execution_result=redact(proposal.execution_result),
+            error_detail=redact(proposal.error_detail),
             correlation_id=proposal.correlation_id,
             trace_id=proposal.trace_id,
             created_at=proposal.created_at,
@@ -326,6 +334,18 @@ class ProposalService:
             except Exception as exc:
                 proposal.status = "execution_uncertain"
                 proposal.error_detail = f"Unexpected execution failure: {type(exc).__name__}"
+                db.add(AuditLog(
+                    id=uuid.uuid4(),
+                    event_type="proposal_execution_uncertain",
+                    user_id=user.id,
+                    correlation_id=correlation_id or proposal.correlation_id,
+                    detail={
+                        "proposal_id": str(proposal.id),
+                        "action_type": proposal.action_type,
+                        "error": proposal.error_detail,
+                    },
+                    created_at=datetime.now(timezone.utc),
+                ))
                 await db.commit()
                 await db.refresh(proposal)
                 raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Proposal execution outcome is uncertain")

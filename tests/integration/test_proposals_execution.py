@@ -294,3 +294,33 @@ async def test_proposal_execution_request_failure_is_uncertain(async_db: AsyncSe
     assert proposal.status == "execution_uncertain"
     assert proposal.execution_key
     assert "network detail" not in (proposal.error_detail or "")
+
+
+@pytest.mark.asyncio
+async def test_generic_execution_failure_writes_uncertainty_audit(async_db: AsyncSession):
+    settings = Settings(JWT_SECRET_KEY="test_jwt_secret_key_for_proposals_testing_min_32_bytes", NINE_ROUTER_API_KEY="sk-dummy-key")
+
+    class UnexpectedExecutor:
+        async def execute(self, proposal):
+            raise RuntimeError("secret downstream detail")
+
+    ps = ProposalService(executor=UnexpectedExecutor())
+    user = User(id=uuid.uuid4(), email="admin@test.com", password_hash="x", is_admin=True, is_active=True)
+    async_db.add(user)
+    await async_db.commit()
+    from orchestrator.proposals.schemas import ProposalCreateRequest
+
+    proposal = await ps.create_proposal(
+        async_db,
+        ProposalCreateRequest(action_type="lightrag_text_ingest", payload={"text": "uncertain"}, reason="test"),
+        user,
+        "test",
+    )
+
+    with pytest.raises(Exception):
+        await ps.approve_proposal(async_db, proposal.id, user)
+
+    events = (await async_db.execute(select(AuditLog).where(AuditLog.event_type == "proposal_execution_uncertain"))).scalars().all()
+    assert len(events) == 1
+    assert events[0].detail["error"] == "Unexpected execution failure: RuntimeError"
+    assert "secret downstream detail" not in str(events[0].detail)

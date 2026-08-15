@@ -43,7 +43,11 @@ async def create_proposal(
     try:
         req = ProposalCreateRequest.model_validate(data)
     except ValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=exc.errors())
+        fields = sorted({".".join(str(part) for part in error.get("loc", ())) for error in exc.errors()})
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "invalid_proposal", "fields": fields},
+        )
     actor = f"rest:{admin_user.email}"
 
     proposal = await proposal_service.create_proposal(
@@ -168,7 +172,7 @@ async def reject_proposal(
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=str(exc),
+            detail={"code": "invalid_rejection", "fields": ["reason"]},
         )
 
     service = getattr(request.app.state, "proposal_service", proposal_service)

@@ -114,6 +114,15 @@ echoing a placeholder. Operators who enable tracing must also set
 
 ## Operations cheatsheet
 
+### Phase 4 database upgrade
+
+This repository has no migration runner. Before deploying Phase 4 execution
+claim support to an existing PostgreSQL database, an operator must run
+`migrations/20260815_phase4_execution_claim.sql` with a trusted PostgreSQL
+client, then verify the `proposals.execution_key` and
+`proposals.execution_started_at` columns exist. Do not assume ORM metadata
+creation applies this upgrade in production.
+
 | Action | Command |
 |--------|---------|
 | Build only | `docker compose build` |

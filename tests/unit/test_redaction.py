@@ -14,6 +14,10 @@ class SensitiveKeyTests(unittest.TestCase):
         self.assertTrue(is_sensitive_key("API_KEY"))
         self.assertTrue(is_sensitive_key("api_key"))
 
+    def test_recognises_compound_secret_keys(self) -> None:
+        for key in ("secret_key", "client_secret", "signing_private_key", "database_password"):
+            self.assertTrue(is_sensitive_key(key), key)
+
     def test_non_sensitive_key(self) -> None:
         self.assertFalse(is_sensitive_key("username"))
         self.assertFalse(is_sensitive_key(None))
@@ -30,6 +34,11 @@ class RedactMappingTests(unittest.TestCase):
         out = redact({"headers": {"Authorization": "Bearer xyz", "X-Trace": "abc"}})
         self.assertEqual(out["headers"]["Authorization"], REDACTED)
         self.assertEqual(out["headers"]["X-Trace"], "abc")
+
+    def test_redacts_compound_secret_values(self) -> None:
+        out = redact({"client_secret": "plain-secret", "database_password": "db-pass"})
+        self.assertEqual(out["client_secret"], REDACTED)
+        self.assertEqual(out["database_password"], REDACTED)
 
     def test_redacts_list_of_mappings(self) -> None:
         out = redact([{"token": "abc"}, {"safe": "value"}])

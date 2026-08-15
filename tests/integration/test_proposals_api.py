@@ -135,6 +135,44 @@ async def test_create_proposal_rest_api(async_db: AsyncSession):
 
 
 @pytest.mark.asyncio
+async def test_create_proposal_validation_does_not_reflect_secret_input(async_db: AsyncSession):
+    settings = Settings(
+        JWT_SECRET_KEY="test_jwt_secret_key_for_proposals_testing_min_32_bytes",
+        NINE_ROUTER_API_KEY="sk-dummy-key",
+    )
+    app = create_app(settings)
+    session_store = SessionStore(FakeRedis())
+    app.state.session_store = session_store
+
+    async def _override_get_db():
+        yield async_db
+
+    app.dependency_overrides[get_db] = _override_get_db
+    user_id = uuid.uuid4()
+    async_db.add(User(id=user_id, email="admin@example.com", password_hash="x", is_admin=True, is_active=True))
+    await async_db.commit()
+    session_id = str(uuid.uuid4())
+    await session_store.store_refresh_session(session_id, str(user_id), "refresh", 3600)
+    token = create_access_token(str(user_id), "admin@example.com", session_id, settings)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/api/v1/proposals",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "action_type": "lightrag_delete",
+                "payload": {"doc_id": "", "client_secret": "do-not-reflect-this"},
+                "reason": "test",
+            },
+        )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert "do-not-reflect-this" not in response.text
+    assert "input" not in str(body).lower()
+
+
+@pytest.mark.asyncio
 async def test_list_and_get_proposal_detail_rest_api(async_db: AsyncSession):
     """Test GET /api/v1/proposals listing, filtering, and GET /api/v1/proposals/{id} detail with lazy expiry."""
     settings = Settings(
@@ -240,6 +278,7 @@ async def test_list_and_get_proposal_detail_rest_api(async_db: AsyncSession):
         detail_data = detail_res.json()
         assert detail_data["status"] == "pending"
         assert detail_data["payload_preview"]["secret_key"] == "[REDACTED]"
+        assert detail_data["payload"]["secret_key"] == "[REDACTED]"
         assert "audit_logs" in detail_data
 
         # 4. Get detail of expired pending proposal -> triggers lazy expiration to 'expired'
@@ -389,6 +428,4 @@ async def test_approve_and_reject_proposal_rest_api(async_db: AsyncSession):
         # 8. Double-approving an approved proposal fails 400
         double_app_res = await client.post(f"/api/v1/proposals/{p_valid.id}/approve", headers=auth_headers)
         assert double_app_res.status_code == 400
-
-
 

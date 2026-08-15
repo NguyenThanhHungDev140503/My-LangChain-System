@@ -44,6 +44,16 @@ _SENSITIVE_KEYS: frozenset[str] = frozenset(
     }
 )
 
+_SENSITIVE_KEY_PARTS: tuple[str, ...] = (
+    "password",
+    "secret",
+    "api_key",
+    "apikey",
+    "token",
+    "credential",
+    "private_key",
+)
+
 # Substrings that always mean a credential, regardless of surrounding
 # casing. Used to scrub values when the key was overlooked.
 _SENSITIVE_SUBSTRINGS: tuple[str, ...] = (
@@ -90,7 +100,7 @@ def redact(value: Any) -> Any:
     if isinstance(value, Mapping):
         result: dict[Any, Any] = {}
         for key, inner in value.items():
-            if isinstance(key, str) and key.lower() in _SENSITIVE_KEYS:
+            if isinstance(key, str) and is_sensitive_key(key):
                 result[key] = REDACTED
             else:
                 result[key] = redact(inner)
@@ -105,4 +115,7 @@ def redact(value: Any) -> Any:
 
 def is_sensitive_key(key: object) -> bool:
     """Return True if ``key`` is a known sensitive dictionary key."""
-    return isinstance(key, str) and key.lower() in _SENSITIVE_KEYS
+    if not isinstance(key, str):
+        return False
+    normalized = key.lower().replace("-", "_")
+    return normalized in _SENSITIVE_KEYS or any(part in normalized for part in _SENSITIVE_KEY_PARTS)

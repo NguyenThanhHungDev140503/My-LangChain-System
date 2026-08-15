@@ -96,6 +96,7 @@ async def mcp_client(test_db):
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides["get_session_store"] = lambda: session_store
     app.state.session_store = session_store
+    app.state.mcp_sessionmaker = test_db
 
     fake_service = FakeResearchService()
     app.state.research_service = fake_service
@@ -194,3 +195,19 @@ async def test_mcp_allowed_origin_and_loopback(mcp_client, admin_user):
         )
         assert resp.status_code != 403, f"Origin {orig} should be accepted"
         assert resp.status_code != 401
+        assert resp.status_code != 503
+
+
+@pytest.mark.asyncio
+async def test_mcp_bearer_auth_requires_persisted_admin_and_reaches_server(mcp_client, admin_user):
+    client, session_store, settings, _ = mcp_client
+    session_id = "session-mcp-persisted-admin"
+    await session_store.store_refresh_session(session_id, user_id=admin_user, refresh_token="rf-admin", ttl_seconds=3600)
+    token = create_access_token(user_id=admin_user, email="admin@test.com", session_id=session_id, settings=settings)
+
+    response = await client.post(
+        "/mcp/",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"jsonrpc": "2.0", "method": "initialize", "params": {}, "id": 1},
+    )
+    assert response.status_code not in {401, 403, 503}, response.text
