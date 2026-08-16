@@ -82,7 +82,7 @@ services:
       MAX_INPUT_CHARS: "4000"
       MAX_OUTPUT_TOKENS: "512"
 
-      LIGHTRAG_BASE_URL: ${LIGHTRAG_BASE_URL:-http://lightrag:8020}
+      LIGHTRAG_BASE_URL: ${LIGHTRAG_BASE_URL:-http://lightrag:9621}
       LIGHTRAG_API_KEY: ${LIGHTRAG_API_KEY}
       LIGHTRAG_MODE: ${LIGHTRAG_MODE:-hybrid}
       COGNEE_BASE_URL: ${COGNEE_BASE_URL:-http://cognee:8000}

@@ -92,7 +92,7 @@ async def test_proposal_execution_success(async_db: AsyncSession, monkeypatch):
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/insert":
+        if request.url.path == "/documents/text":
             return httpx.Response(200, json={"status": "inserted", "doc_id": "123"})
         return httpx.Response(404)
 

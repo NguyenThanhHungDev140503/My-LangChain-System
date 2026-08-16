@@ -33,11 +33,10 @@ class LightRAGReadAdapter:
         if not ds_map or "lightrag" not in ds_map:
             return RetrievalOutcome(reason="unsupported_dataset")
 
-        upstream_dataset = ds_map["lightrag"]
         payload = {
-            "token": request.query,
+            "query": request.query,
             "mode": self._settings.lightrag_mode,
-            "dataset": upstream_dataset,
+            "include_chunk_content": True,
         }
 
         headers = {
@@ -46,7 +45,7 @@ class LightRAGReadAdapter:
 
         try:
             resp = await self._client.post(
-                "/context",
+                "/query/data",
                 json=payload,
                 headers=headers,
                 timeout=deadline,
@@ -67,33 +66,31 @@ class LightRAGReadAdapter:
                 return RetrievalOutcome(reason="invalid_response")
 
             data = body.get("data")
-            if not isinstance(data, list):
+            if not isinstance(data, dict):
+                return RetrievalOutcome(reason="invalid_response")
+
+            chunks = data.get("chunks")
+            if not isinstance(chunks, list):
                 return RetrievalOutcome(reason="invalid_response")
 
             citations: list[ResearchCitation] = []
-            for idx, item in enumerate(data, start=1):
+            for idx, item in enumerate(chunks, start=1):
                 if not isinstance(item, dict):
                     continue
-                doc_id = item.get("id") or item.get("doc_id") or item.get("uri")
-                content = item.get("content") or item.get("text") or item.get("excerpt")
+                doc_id = item.get("chunk_id") or item.get("reference_id") or item.get("file_path")
+                content = item.get("content")
                 if not doc_id or not content or not isinstance(doc_id, str) or not isinstance(content, str):
                     continue
 
                 excerpt = content[: self._settings.max_evidence_chars_per_source]
-                score = item.get("score")
-                if score is not None and not isinstance(score, (int, float)):
-                    score = None
-                rank = item.get("rank")
-                if rank is not None and not isinstance(rank, int):
-                    rank = idx
 
                 citations.append(
                     ResearchCitation(
                         source_system="lightrag",
                         source_id_or_uri=str(doc_id),
                         excerpt=excerpt,
-                        rank=rank,
-                        score=float(score) if score is not None else None,
+                        rank=idx,
+                        score=None,
                     )
                 )
 
@@ -106,11 +103,11 @@ class LightRAGReadAdapter:
             return RetrievalOutcome(reason="invalid_response")
 
     async def ingest_text(self, text: str, description: str = "") -> dict[str, Any]:
-        """Ingest text into LightRAG knowledge graph (POST /insert)."""
+        """Ingest text into LightRAG knowledge graph (POST /documents/text)."""
         headers = {"x-api-key": self._settings.lightrag_api_key}
-        payload = {"text": text, "description": description}
+        payload = {"text": text, "file_source": description}
         try:
-            resp = await self._client.post("/insert", json=payload, headers=headers, timeout=15.0)
+            resp = await self._client.post("/documents/text", json=payload, headers=headers, timeout=15.0)
         except (httpx.TimeoutException, httpx.RequestError) as exc:
             raise ExecutionUncertainError("LightRAG ingest outcome is uncertain") from exc
         if resp.status_code >= 500:
@@ -120,11 +117,15 @@ class LightRAGReadAdapter:
         return resp.json() if resp.content else {"status": "ok"}
 
     async def create_relation(self, src_id: str, tgt_id: str, relation_name: str) -> dict[str, Any]:
-        """Create explicit entity relation in LightRAG (POST /graph/entity/relation)."""
+        """Create explicit entity relation in LightRAG (POST /graph/relation/create)."""
         headers = {"x-api-key": self._settings.lightrag_api_key}
-        payload = {"src_id": src_id, "tgt_id": tgt_id, "relation_name": relation_name}
+        payload = {
+            "source_entity": src_id,
+            "target_entity": tgt_id,
+            "relation_data": {"description": relation_name},
+        }
         try:
-            resp = await self._client.post("/graph/entity/relation", json=payload, headers=headers, timeout=15.0)
+            resp = await self._client.post("/graph/relation/create", json=payload, headers=headers, timeout=15.0)
         except (httpx.TimeoutException, httpx.RequestError) as exc:
             raise ExecutionUncertainError("LightRAG relation outcome is uncertain") from exc
         if resp.status_code >= 500:
@@ -134,11 +135,11 @@ class LightRAGReadAdapter:
         return resp.json() if resp.content else {"status": "ok"}
 
     async def delete_document(self, doc_id: str) -> dict[str, Any]:
-        """Delete document from LightRAG (POST /document/delete)."""
+        """Delete document from LightRAG (POST /documents/delete_document)."""
         headers = {"x-api-key": self._settings.lightrag_api_key}
-        payload = {"doc_id": doc_id}
+        payload = {"doc_ids": [doc_id]}
         try:
-            resp = await self._client.post("/document/delete", json=payload, headers=headers, timeout=15.0)
+            resp = await self._client.post("/documents/delete_document", json=payload, headers=headers, timeout=15.0)
         except (httpx.TimeoutException, httpx.RequestError) as exc:
             raise ExecutionUncertainError("LightRAG deletion outcome is uncertain") from exc
         if resp.status_code >= 500:

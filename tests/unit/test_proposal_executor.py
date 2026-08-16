@@ -25,12 +25,12 @@ def test_settings(monkeypatch):
 async def test_lightrag_write_methods(test_settings):
     """Test LightRAG write adapter methods with mocked HTTP responses."""
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/insert":
+        if request.url.path == "/documents/text":
             assert request.headers["x-api-key"] == "test_lightrag_key"
             return httpx.Response(200, json={"status": "inserted"})
-        elif request.url.path == "/graph/entity/relation":
+        elif request.url.path == "/graph/relation/create":
             return httpx.Response(200, json={"status": "relation_created"})
-        elif request.url.path == "/document/delete":
+        elif request.url.path == "/documents/delete_document":
             return httpx.Response(200, json={"status": "deleted"})
         return httpx.Response(404)
 
