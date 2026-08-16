@@ -14,13 +14,13 @@ router = APIRouter(prefix="/api/v1", tags=["research"])
 
 @router.post("/research", response_model=ResearchResult)
 async def execute_research(
-    request_body: ResearchRequest,
     request: Request,
     response: Response,
     current_user: Annotated[User, Depends(get_current_admin_user)],
 ) -> ResearchResult:
     """Execute a grounded research synthesis query."""
 
+    request_body = ResearchRequest.model_validate(await request.json())
     service = request.app.state.research_service
     result = await service.execute(request_body)
     response.headers["X-Request-ID"] = result.correlation_id

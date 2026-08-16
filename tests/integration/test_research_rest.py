@@ -130,7 +130,7 @@ async def test_rest_research_bearer_auth_success(async_client, admin_user):
         headers={"Authorization": f"Bearer {token}"},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     data = response.json()
     assert data["answer"] == "Grounded REST response"
     assert data["status"] == "complete"
@@ -158,6 +158,6 @@ async def test_rest_research_cookie_auth_success(async_client, admin_user):
         json={"query": "What is Python?", "dataset": "default"},
     )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert response.json()["answer"] == "Grounded REST response"
     assert len(fake_service.calls) == 1
