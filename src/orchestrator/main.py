@@ -14,6 +14,8 @@ from fastapi import FastAPI, Request, Response
 
 import httpx
 from orchestrator.api.health import router as health_router
+from orchestrator.api.auth import router as auth_router
+from orchestrator.api.audit import router as audit_router
 from orchestrator.api.model_probe import router as model_probe_router
 from orchestrator.api.proposals import router as proposals_router
 from orchestrator.proposals.executor import ProposalExecutor
@@ -166,6 +168,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     app.include_router(health_router)
+    app.include_router(auth_router)
+    app.include_router(audit_router)
     app.include_router(model_probe_router)
     app.include_router(protected_router)
     app.include_router(research_router)

@@ -57,7 +57,7 @@ async def test_audit_listing_requires_admin_and_filters_events():
 
     app.dependency_overrides[get_db] = override_get_db
     token = create_access_token(str(user_id), "admin@test.com", session_id, settings)
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://testserver") as client:
         unauthenticated = await client.get("/api/v1/audit")
         assert unauthenticated.status_code == 401
 

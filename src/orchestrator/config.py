@@ -127,6 +127,12 @@ class Settings(BaseSettings):
         description="Initial single-admin Argon2id password hash.",
     )
 
+    database_url: str = Field(
+        default="postgresql+asyncpg://orchestrator:orchestrator@postgres:5432/orchestrator",
+        min_length=1,
+        description="Application database URL.",
+    )
+
     secret_key: str = Field(
         default="replace-with-secret-key-at-least-32-chars-long",
         min_length=16,
@@ -136,6 +142,11 @@ class Settings(BaseSettings):
         default=15,
         gt=0,
         description="Expiration time in minutes for short-lived access JWT.",
+    )
+    refresh_token_expire_days: int = Field(
+        default=7,
+        gt=0,
+        description="Expiration time in days for rotating refresh sessions.",
     )
 
     lightrag_base_url: HttpUrl = Field(

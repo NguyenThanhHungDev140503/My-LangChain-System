@@ -56,7 +56,7 @@ async def auth_client():
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://testserver") as client:
         yield client, session_factory, app.state.session_store
 
     await engine.dispose()
@@ -91,7 +91,7 @@ async def test_auth_cookie_lifecycle_and_audit_log(auth_client):
 
     logout = await client.post("/api/v1/auth/logout")
     assert logout.status_code == 204
-    assert await client.get("/api/v1/auth/me").status_code == 401
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
 
     async with session_factory() as session:
         events = (await session.execute(select(AuditLog))).scalars().all()

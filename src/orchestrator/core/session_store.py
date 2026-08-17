@@ -35,6 +35,12 @@ class SessionStore:
         key = f"session:{session_id}"
         await self.redis.delete(key)
 
+    async def get_session(self, session_id: str) -> str | None:
+        """Return active session value, or None when session is unavailable."""
+        if self.redis is None:
+            return None
+        return await self.redis.get(f"session:{session_id}")
+
 
 def get_session_store(request: Request) -> SessionStore:
     """FastAPI dependency for accessing the session store."""
