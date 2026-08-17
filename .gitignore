@@ -18,3 +18,7 @@ venv/
 .vscode/
 .coverage
 htmlcov/
+
+# Frontend dependencies / generated bundle
+frontend/node_modules/
+src/orchestrator/static/dist/

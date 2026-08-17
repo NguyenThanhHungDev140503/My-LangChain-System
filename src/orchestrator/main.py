@@ -11,6 +11,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import FileResponse
+from pathlib import Path
 
 import httpx
 from orchestrator.api.health import router as health_router
@@ -174,6 +176,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(protected_router)
     app.include_router(research_router)
     app.include_router(proposals_router)
+
+    static_dist = Path(__file__).parent / "static" / "dist"
+    if static_dist.is_dir():
+        @app.get("/", include_in_schema=False)
+        async def dashboard_index() -> FileResponse:
+            return FileResponse(static_dist / "index.html")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        async def dashboard_fallback(path: str) -> FileResponse:
+            requested = static_dist / path
+            if requested.is_file() and static_dist in requested.parents:
+                return FileResponse(requested)
+            return FileResponse(static_dist / "index.html")
 
     mcp_asgi = create_research_mcp_app(app)
     app.mount("/mcp", mcp_asgi)
