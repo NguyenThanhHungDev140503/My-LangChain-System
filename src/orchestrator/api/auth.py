@@ -116,7 +116,14 @@ async def refresh(request: Request, response: Response, db: Annotated[AsyncSessi
         session_uuid = uuid.UUID(session_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh session") from exc
-    result = await db.execute(select(RefreshSession).where(RefreshSession.id == session_uuid, RefreshSession.session_token_hash == _token_hash(raw_token)))
+    result = await db.execute(
+        select(RefreshSession)
+        .where(
+            RefreshSession.id == session_uuid,
+            RefreshSession.session_token_hash == _token_hash(raw_token),
+        )
+        .with_for_update()
+    )
     session = result.scalar_one_or_none()
     now = datetime.now(timezone.utc)
     expires_at = session.expires_at if session is not None else None

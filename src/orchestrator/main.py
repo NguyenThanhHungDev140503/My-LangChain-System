@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pathlib import Path
@@ -178,7 +178,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(research_router)
     app.include_router(proposals_router)
 
-    static_dist = Path(__file__).parent / "static" / "dist"
+    static_dist = (Path(__file__).parent / "static" / "dist").resolve()
     static_assets = static_dist / "assets"
     if static_dist.is_dir() and static_assets.is_dir():
         app.mount("/assets", StaticFiles(directory=static_assets), name="dashboard-assets")
@@ -189,8 +189,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @app.get("/{path:path}", include_in_schema=False)
         async def dashboard_fallback(path: str) -> FileResponse:
-            requested = static_dist / path
-            if requested.is_file() and static_dist in requested.parents:
+            if f"/{path}".startswith(("/api/", "/health/", "/internal/", "/mcp/")):
+                raise HTTPException(status_code=404, detail="Not found")
+            requested = (static_dist / path).resolve()
+            if requested.is_file() and (requested == static_dist or static_dist in requested.parents):
                 return FileResponse(requested)
             return FileResponse(static_dist / "index.html")
 
