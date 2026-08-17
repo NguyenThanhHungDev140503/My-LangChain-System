@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from orchestrator.api.dependencies import get_current_admin_user
+from orchestrator.core.redaction import redact
 from orchestrator.db.models import AuditLog, User
 from orchestrator.db.session import get_db
 
@@ -54,7 +55,7 @@ async def list_audit_events(
         AuditEventResponse(
             id=str(event.id), user_id=str(event.user_id) if event.user_id else None,
             event_type=event.event_type, correlation_id=event.correlation_id,
-            detail=event.detail, created_at=event.created_at.isoformat(),
+            detail=redact(event.detail), created_at=event.created_at.isoformat(),
         )
         for event in result.scalars().all()
     ]

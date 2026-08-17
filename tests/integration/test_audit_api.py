@@ -40,7 +40,16 @@ async def test_audit_listing_requires_admin_and_filters_events():
             [
                 User(id=user_id, email="admin@test.com", password_hash=hash_password("pw")),
                 AuditLog(user_id=user_id, event_type="login", detail={"action": "login"}, created_at=now),
-                AuditLog(user_id=user_id, event_type="proposal_approved", detail={"action": "approve"}, created_at=now + timedelta(seconds=1)),
+                 AuditLog(
+                     user_id=user_id,
+                     event_type="proposal_approved",
+                     detail={
+                         "action": "approve",
+                         "password": "do-not-leak",
+                         "metadata": {"api_key": "also-do-not-leak", "status": "safe"},
+                     },
+                     created_at=now + timedelta(seconds=1),
+                 ),
             ]
         )
         await session.commit()
@@ -70,6 +79,11 @@ async def test_audit_listing_requires_admin_and_filters_events():
     assert body["total"] == 1
     assert body["limit"] == 1
     assert body["events"][0]["event_type"] == "proposal_approved"
+    assert body["events"][0]["detail"] == {
+        "action": "approve",
+        "password": "[REDACTED]",
+        "metadata": {"api_key": "[REDACTED]", "status": "safe"},
+    }
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://testserver") as client:
         action_response = await client.get(
