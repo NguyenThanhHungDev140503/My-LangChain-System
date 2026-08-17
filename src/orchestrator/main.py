@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from pathlib import Path
 
@@ -179,6 +180,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     static_dist = Path(__file__).parent / "static" / "dist"
     if static_dist.is_dir():
+        app.mount("/assets", StaticFiles(directory=static_dist / "assets"), name="dashboard-assets")
+
         @app.get("/", include_in_schema=False)
         async def dashboard_index() -> FileResponse:
             return FileResponse(static_dist / "index.html")
