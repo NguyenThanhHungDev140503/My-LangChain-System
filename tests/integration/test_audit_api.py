@@ -70,4 +70,12 @@ async def test_audit_listing_requires_admin_and_filters_events():
     assert body["total"] == 1
     assert body["limit"] == 1
     assert body["events"][0]["event_type"] == "proposal_approved"
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://testserver") as client:
+        action_response = await client.get(
+            "/api/v1/audit?action=approve",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert action_response.status_code == 200
+    assert action_response.json()["total"] == 1
     await engine.dispose()
