@@ -21,4 +21,7 @@ htmlcov/
 
 # Frontend dependencies / generated bundle
 frontend/node_modules/
+frontend/*.js
+frontend/*.d.ts
+frontend/*.tsbuildinfo
 src/orchestrator/static/dist/
