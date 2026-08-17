@@ -198,7 +198,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @app.get("/{path:path}", include_in_schema=False)
         async def dashboard_fallback(path: str) -> FileResponse:
-            if f"/{path}".startswith(("/api/", "/health/", "/internal/", "/mcp/")):
+            requested_path = f"/{path}"
+            if requested_path in ("/api", "/health", "/internal") or requested_path.startswith(
+                ("/api/", "/health/", "/internal/", "/mcp/")
+            ):
                 raise HTTPException(status_code=404, detail="Not found")
             requested = (static_dist / path).resolve()
             if requested.is_file() and (requested == static_dist or static_dist in requested.parents):

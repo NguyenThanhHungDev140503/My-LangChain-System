@@ -177,6 +177,29 @@ async def test_unknown_api_route_returns_not_found(dashboard_client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api", "/health", "/internal"])
+async def test_unknown_exact_service_prefix_returns_not_found(dashboard_client, path):
+    client, _ = dashboard_client
+
+    response = await client.get(path)
+
+    assert response.status_code == 404
+    assert response.text != "dashboard"
+
+
+@pytest.mark.asyncio
+async def test_dashboard_fallback_serves_safe_routes(dashboard_client):
+    client, _ = dashboard_client
+    index = await client.get("/")
+
+    for path in ("/dashboard", "/unknown-route"):
+        response = await client.get(path)
+
+        assert response.status_code == 200
+        assert response.text == index.text
+
+
+@pytest.mark.asyncio
 async def test_dashboard_fallback_cannot_serve_file_outside_static_root(tmp_path, monkeypatch):
     module_root = tmp_path / "orchestrator"
     static_dist = module_root / "static" / "dist"
