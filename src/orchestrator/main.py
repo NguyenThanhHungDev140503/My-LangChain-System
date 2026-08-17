@@ -179,8 +179,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(proposals_router)
 
     static_dist = Path(__file__).parent / "static" / "dist"
-    if static_dist.is_dir():
-        app.mount("/assets", StaticFiles(directory=static_dist / "assets"), name="dashboard-assets")
+    static_assets = static_dist / "assets"
+    if static_dist.is_dir() and static_assets.is_dir():
+        app.mount("/assets", StaticFiles(directory=static_assets), name="dashboard-assets")
 
         @app.get("/", include_in_schema=False)
         async def dashboard_index() -> FileResponse:

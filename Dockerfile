@@ -14,6 +14,8 @@
 # The runtime uid is 10001 in both image and compose service. Anything that
 # needs to write at runtime uses `/tmp`, mounted as tmpfs by compose.
 
+FROM python:3.12.11-slim-bookworm AS python-runtime
+
 FROM node:22-bookworm-slim AS frontend-builder
 
 WORKDIR /frontend
@@ -22,7 +24,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.12.11-slim-bookworm AS runtime
+FROM python-runtime AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
