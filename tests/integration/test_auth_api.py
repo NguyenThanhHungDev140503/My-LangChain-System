@@ -89,6 +89,9 @@ async def test_auth_cookie_lifecycle_and_audit_log(auth_client):
     assert client.cookies.get("refresh_token") != old_refresh
     assert await session_store.is_session_active(str(uuid.UUID(old_refresh.split(".", 1)[0]))) is False
 
+    reused = await client.post("/api/v1/auth/refresh", cookies={"refresh_token": old_refresh})
+    assert reused.status_code == 401
+
     logout = await client.post("/api/v1/auth/logout")
     assert logout.status_code == 204
     assert (await client.get("/api/v1/auth/me")).status_code == 401

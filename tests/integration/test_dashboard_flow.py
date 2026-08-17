@@ -17,6 +17,7 @@ from orchestrator.db.models import AuditLog, Base, User
 from orchestrator.db.session import get_db
 from orchestrator.main import create_app
 from orchestrator.research.contracts import ResearchCitation, ResearchResult
+import orchestrator.main as main_module
 
 
 class FakeRedis:
@@ -164,3 +165,34 @@ async def test_dashboard_auth_research_proposals_and_audit_flow(dashboard_client
     assert logout.status_code == 204
     assert (await client.get("/api/v1/auth/me")).status_code == 401
     assert (await client.get("/api/v1/proposals")).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_unknown_api_route_returns_not_found(dashboard_client):
+    client, _ = dashboard_client
+
+    response = await client.get("/api/v1/does-not-exist")
+
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_dashboard_fallback_cannot_serve_file_outside_static_root(tmp_path, monkeypatch):
+    module_root = tmp_path / "orchestrator"
+    static_dist = module_root / "static" / "dist"
+    static_dist.mkdir(parents=True)
+    (static_dist / "assets").mkdir()
+    (static_dist / "index.html").write_text("dashboard")
+    secret = tmp_path / "secret.txt"
+    secret.write_text("not dashboard content")
+    (static_dist / "linked-secret.txt").symlink_to(secret)
+    monkeypatch.setattr(main_module, "__file__", str(module_root / "main.py"))
+
+    app = create_app(Settings(secret_key="test-secret-key-for-dashboard-fallback"))
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="https://testserver"
+    ) as client:
+        response = await client.get("/linked-secret.txt")
+
+    assert response.status_code == 200
+    assert response.text == "dashboard"
