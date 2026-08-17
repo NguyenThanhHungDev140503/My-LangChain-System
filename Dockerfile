@@ -14,6 +14,14 @@
 # The runtime uid is 10001 in both image and compose service. Anything that
 # needs to write at runtime uses `/tmp`, mounted as tmpfs by compose.
 
+FROM node:22-bookworm-slim AS frontend-builder
+
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.12.11-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -43,6 +51,7 @@ RUN pip install --require-hashes -r requirements.lock
 # `--no-deps` keeps the source step from re-fetching anything; the package
 # metadata is small and the dependencies are already installed.
 COPY src ./src
+COPY --from=frontend-builder /src/orchestrator/static/dist ./src/orchestrator/static/dist
 RUN pip install --no-deps .
 
 # Drop privileges for runtime. Anything past this point runs as the
