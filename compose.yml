@@ -105,8 +105,11 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@orchestrator.local}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-$argon2id$v=19$m=65536,t=3,p=4$placeholder}
 
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://orchestrator:orchestrator@postgres:5432/orchestrator}
+
       SECRET_KEY: ${SECRET_KEY:-replace-with-secret-key-at-least-32-chars-long}
       ACCESS_TOKEN_EXPIRE_MINUTES: "15"
+      REFRESH_TOKEN_EXPIRE_DAYS: "7"
 
       # Resource vars (read by the deploy process, surfaced here for visibility).
       ORCHESTRATOR_CPUS: ${ORCHESTRATOR_CPUS:-1.0}
