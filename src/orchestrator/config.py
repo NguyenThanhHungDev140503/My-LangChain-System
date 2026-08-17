@@ -132,6 +132,11 @@ class Settings(BaseSettings):
         min_length=1,
         description="Application database URL.",
     )
+    redis_url: str = Field(
+        default="redis://redis:6379/0",
+        min_length=1,
+        description="Redis URL for session revocation and rate limiting.",
+    )
 
     secret_key: str = Field(
         default="replace-with-secret-key-at-least-32-chars-long",

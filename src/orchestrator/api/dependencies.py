@@ -58,7 +58,13 @@ async def _validate_token(
         )
 
     if session_store is not None:
-        is_active = await session_store.is_session_active(session_id)
+        try:
+            is_active = await session_store.is_session_active(session_id)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Authentication service unavailable",
+            ) from exc
         if not is_active:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,

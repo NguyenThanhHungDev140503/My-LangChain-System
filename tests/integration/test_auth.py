@@ -31,6 +31,11 @@ class FakeRedis:
             self.store.pop(name, None)
 
 
+class UnavailableRedis(FakeRedis):
+    async def get(self, name: str) -> str | None:
+        raise RuntimeError("redis unavailable")
+
+
 @pytest.fixture
 async def test_db():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
@@ -242,6 +247,22 @@ async def test_protected_route_fails_closed_when_database_lookup_fails(async_cli
         "/api/v1/protected/me", headers={"Authorization": f"Bearer {token}"}
     )
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_protected_route_fails_closed_when_session_store_unavailable(async_client, admin_user):
+    client, _, settings = async_client
+    session_store = SessionStore(UnavailableRedis())
+    client._transport.app.state.session_store = session_store
+    session_id = "redis-failure-session"
+    token = create_access_token(admin_user, "admin@test.com", session_id, settings)
+
+    response = await client.get(
+        "/api/v1/protected/me", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Authentication service unavailable"
 
 
 @pytest.mark.asyncio

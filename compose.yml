@@ -106,6 +106,7 @@ services:
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-$argon2id$v=19$m=65536,t=3,p=4$placeholder}
 
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://orchestrator:orchestrator@postgres:5432/orchestrator}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
 
       SECRET_KEY: ${SECRET_KEY:-replace-with-secret-key-at-least-32-chars-long}
       ACCESS_TOKEN_EXPIRE_MINUTES: "15"

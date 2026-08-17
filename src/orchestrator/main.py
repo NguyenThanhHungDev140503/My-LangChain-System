@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 from pathlib import Path
 
 import httpx
+from redis.asyncio import Redis
 from orchestrator.api.health import router as health_router
 from orchestrator.api.auth import router as auth_router
 from orchestrator.api.audit import router as audit_router
@@ -29,6 +30,7 @@ from orchestrator.mcp.research import create_research_mcp_app
 from orchestrator.retrieval.lightrag import LightRAGReadAdapter
 from orchestrator.retrieval.cognee import CogneeReadAdapter
 from orchestrator.core.limits import build_concurrency_limiter
+from orchestrator.core.session_store import SessionStore
 from orchestrator.research.service import ResearchService
 from orchestrator.config import Settings, load_settings
 from orchestrator.core.ids import (
@@ -67,6 +69,9 @@ async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
     app.state.settings = settings
     app.state.adapter = build_adapter(settings)
     app.state.tracing = TracingManager.from_settings(settings)
+    if not hasattr(app.state, "session_store"):
+        app.state.redis = Redis.from_url(settings.redis_url, decode_responses=True)
+        app.state.session_store = SessionStore(app.state.redis)
 
     # Wire HTTP client, retrieval adapters, limiter, and ResearchService
     lightrag_client = httpx.AsyncClient(base_url=str(settings.lightrag_base_url))
@@ -117,6 +122,10 @@ async def _lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
             if client:
                 await client.aclose()
                 setattr(app.state, client_name, None)
+        if hasattr(app.state, "redis"):
+            await app.state.redis.aclose()
+            app.state.redis = None
+        app.state.session_store = None
         app.state.research_service = None
         app.state.adapter = None
         app.state.tracing = None

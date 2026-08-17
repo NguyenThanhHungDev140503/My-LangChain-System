@@ -24,7 +24,7 @@ class SessionStore:
 
     async def is_session_active(self, session_id: str) -> bool:
         if self.redis is None:
-            return True
+            return False
         key = f"session:{session_id}"
         val = await self.redis.get(key)
         return val is not None

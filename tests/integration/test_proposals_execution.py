@@ -52,6 +52,76 @@ async def test_lifespan_uses_service_specific_http_clients(monkeypatch):
         assert str(app.state.cognee_client.base_url) == "http://cognee.test:8000/"
 
 
+@pytest.mark.asyncio
+async def test_lifespan_initializes_production_session_store(monkeypatch):
+    settings = Settings(
+        app_env="production",
+        redis_url="redis://redis.test:6379/0",
+        secret_key="test_jwt_secret_key_for_proposals_testing_min_32_bytes",
+        nine_router_api_key="sk-dummy-key",
+    )
+
+    class SessionMaker:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *args):
+            return False
+
+    class FakeRedisClient:
+        def __init__(self, url, decode_responses):
+            self.url = url
+
+        async def aclose(self):
+            pass
+
+    async def no_bootstrap(db, settings):
+        return None
+
+    monkeypatch.setattr("orchestrator.main.get_sessionmaker", lambda settings: SessionMaker())
+    monkeypatch.setattr("orchestrator.main.bootstrap_admin", no_bootstrap)
+    monkeypatch.setattr("orchestrator.main.Redis", type("RedisFactory", (), {"from_url": staticmethod(FakeRedisClient)}))
+    app = create_app(settings)
+
+    async with app.router.lifespan_context(app):
+        assert isinstance(app.state.session_store, SessionStore)
+        assert app.state.session_store.redis.url == "redis://redis.test:6379/0"
+
+
+@pytest.mark.asyncio
+async def test_lifespan_preserves_injected_session_store(monkeypatch):
+    settings = Settings(
+        app_env="production",
+        secret_key="test_jwt_secret_key_for_proposals_testing_min_32_bytes",
+        nine_router_api_key="sk-dummy-key",
+    )
+
+    class SessionMaker:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *args):
+            return False
+
+    async def no_bootstrap(db, settings):
+        return None
+
+    monkeypatch.setattr("orchestrator.main.get_sessionmaker", lambda settings: SessionMaker())
+    monkeypatch.setattr("orchestrator.main.bootstrap_admin", no_bootstrap)
+    app = create_app(settings)
+    injected = SessionStore(FakeRedis())
+    app.state.session_store = injected
+
+    async with app.router.lifespan_context(app):
+        assert app.state.session_store is injected
+
+
 class FakeRedis:
     def __init__(self):
         self.store = {}
