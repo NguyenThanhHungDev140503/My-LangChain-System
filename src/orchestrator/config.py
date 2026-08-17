@@ -153,6 +153,18 @@ class Settings(BaseSettings):
         gt=0,
         description="Expiration time in days for rotating refresh sessions.",
     )
+    login_rate_limit_attempts: int = Field(
+        default=5,
+        ge=1,
+        le=100,
+        description="Maximum failed login attempts from one client and account per window.",
+    )
+    login_rate_limit_window_seconds: int = Field(
+        default=300,
+        ge=1,
+        le=86400,
+        description="Redis expiry window for failed login attempts.",
+    )
 
     lightrag_base_url: HttpUrl = Field(
         default=HttpUrl("http://lightrag:8020"),

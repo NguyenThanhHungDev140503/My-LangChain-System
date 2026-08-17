@@ -29,6 +29,14 @@ class FakeRedis:
         for name in names:
             self.store.pop(name, None)
 
+    async def incr(self, name: str) -> int:
+        value = int(self.store.get(name, "0")) + 1
+        self.store[name] = str(value)
+        return value
+
+    async def expire(self, name: str, seconds: int) -> bool:
+        return name in self.store
+
 
 @pytest.fixture
 async def auth_client():
@@ -47,7 +55,11 @@ async def auth_client():
         )
         await session.commit()
 
-    settings = Settings(secret_key="test-secret-key-for-auth-api")
+    settings = Settings(
+        secret_key="test-secret-key-for-auth-api",
+        login_rate_limit_attempts=3,
+        login_rate_limit_window_seconds=60,
+    )
     app = create_app(settings)
     app.state.session_store = SessionStore(FakeRedis())
 
@@ -110,3 +122,43 @@ async def test_auth_rejects_invalid_credentials(auth_client):
     )
     assert response.status_code == 401
     assert response.json()["detail"] == "Invalid email or password"
+
+
+@pytest.mark.asyncio
+async def test_repeated_failed_logins_are_rate_limited_without_storing_password(auth_client):
+    client, _, session_store = auth_client
+    password = "wrong-password-that-must-not-enter-redis"
+
+    responses = [
+        await client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@test.com", "password": password},
+        )
+        for _ in range(4)
+    ]
+
+    assert [response.status_code for response in responses] == [401, 401, 401, 429]
+    assert responses[-1].json()["detail"] == "Too many login attempts"
+    assert password not in str(session_store.redis.store)
+    assert "admin@test.com" not in str(session_store.redis.store)
+
+
+@pytest.mark.asyncio
+async def test_successful_login_remains_available_before_limit(auth_client):
+    client, _, _ = auth_client
+
+    for _ in range(2):
+        response = await client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@test.com", "password": "wrong-password"},
+        )
+        assert response.status_code == 401
+
+    response = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@test.com", "password": "correct-password"},
+    )
+
+    assert response.status_code == 200
+    assert "access_token" in response.cookies
+    assert "refresh_token" in response.cookies

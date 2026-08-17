@@ -94,14 +94,30 @@ async def login(request: Request, response: Response, db: Annotated[AsyncSession
         body = LoginRequest.model_validate(await request.json())
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid login request") from exc
+    client_ip = request.client.host if request.client is not None else "unknown"
+    settings = _settings(request)
+    try:
+        if await store.login_is_rate_limited(client_ip, str(body.email), settings.login_rate_limit_attempts):
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many login attempts")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log_event("auth.login_rate_limit", status="failed", detail={"error": type(exc).__name__})
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authentication service unavailable") from exc
     result = await db.execute(select(User).where(User.email == str(body.email).lower()))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active or not user.is_admin or not verify_password(body.password, user.password_hash):
+        try:
+            await store.record_login_failure(client_ip, str(body.email), settings.login_rate_limit_window_seconds)
+        except Exception as exc:
+            log_event("auth.login_rate_limit", status="failed", detail={"error": type(exc).__name__})
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Authentication service unavailable") from exc
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
     access_token, refresh_token = await _create_session(db, store, user, _settings(request))
     _set_auth_cookies(response, access_token, refresh_token, _settings(request))
     await _audit(db, "login", user.id, request)
     await db.commit()
+    await store.clear_login_failures(client_ip, str(body.email))
     log_event("auth.login", detail={"user_id": str(user.id)})
     return UserResponse.model_validate(user)
 
