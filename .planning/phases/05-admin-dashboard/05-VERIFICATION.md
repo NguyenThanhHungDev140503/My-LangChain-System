@@ -11,7 +11,7 @@ scope: plans, summaries, requirements, roadmap, state, review, implementation, t
 
 **passed**
 
-Dashboard functionality and gap-closure regressions pass local verification. Path containment, service-prefix routing, and refresh-token reuse protections are implemented and tested.
+Independent re-verification passed. Dashboard functionality, path containment, service-prefix routing, and refresh-token single-use protections are implemented and covered by source/tests. Full Docker image build remains unverified because registry pull access is environment-dependent.
 
 ## Traceability
 
@@ -31,13 +31,13 @@ Dashboard functionality and gap-closure regressions pass local verification. Pat
 
 ## Verification Evidence
 
-- `npm run build` in `frontend/`: passed. Vite emitted `src/orchestrator/static/dist/index.html` and hashed CSS/JS assets.
 - `python3 -m pytest -q`: passed, `187 passed, 7 skipped`.
 - Skips are the existing Docker runtime tests requiring `ORCHESTRATOR_RUNTIME_TESTS=1`.
 - `git diff --check`: passed.
-- Focused dashboard/auth pytest invocation passed; full-suite result above is authoritative.
+- `npm run build` in `frontend/`: passed, Vite emitted `src/orchestrator/static/dist/index.html` and hashed CSS/JS assets.
+- Focused regression tests in `tests/integration/test_dashboard_flow.py` and `tests/integration/test_auth_api.py` are included in the full-suite result above.
 - Frontend source search found no `localStorage` or `sessionStorage` usage.
-- `05-REVIEW.md` records all three findings as closed and marks the phase approved for local verification.
+- `05-REVIEW.md` records all three findings as closed and marks the phase approved for local verification; refresh concurrency remains a documented test-coverage limitation.
 - Full Docker image build remains unverified because prior registry image pull timed out, as documented in `05-02-SUMMARY.md` and `05-03-SUMMARY.md`.
 
 ## Code Review Findings
@@ -53,7 +53,7 @@ Dashboard functionality and gap-closure regressions pass local verification. Pat
 
 - Location: `src/orchestrator/api/auth.py:119-127`.
 - Refresh-session validation locks the matched row with `SELECT ... FOR UPDATE`.
-- Closure: refresh query uses `with_for_update()`; revocation, replacement creation, audit, and commit remain one transaction. Original-token reuse returns `401`.
+- Closure: refresh query uses `with_for_update()`; revocation, replacement creation, audit, and commit remain one transaction. `tests/integration/test_auth_api.py::test_auth_cookie_lifecycle_and_audit_log` confirms original-token reuse returns `401`. No separate concurrent-request test is present; row-lock behavior is verified from implementation and the single-use regression is verified sequentially.
 
 ### Closed: Unknown API GET routes return dashboard HTML
 
